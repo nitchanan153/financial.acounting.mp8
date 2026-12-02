@@ -8,7 +8,7 @@ const PL_HEAD = {
   cancelled: /^cancel+ed\s*(in\s*time|with\s*notice)/, pending: /^hours?\s*not\s*(yet\s*)?completed/, booked: /^hours?\s*booked/,
 };
 const plNum = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(n) ? n : 0; };
-// "Ryu (Run)", "Zen Y11", "Kk G10" -> the name itself
+// "Alex (Al)", "Ben Y11", "Cara G10" -> the name itself
 const plKey = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').trim().replace(/\s+(?:y|yr|year|g|grade)\s*\.?\s*\d{1,2}$/, '').replace(/[^a-z0-9฀-๿]/g, '');
 const plName = s => String(s || '').replace(/\(.*?\)/g, ' ').replace(/\s+/g, ' ').trim().replace(/\s+(?:y|yr|year|g|grade)\s*\.?\s*\d{1,2}$/i, '');
 // Month and date cells as the planner writes them, and as Excel rewrites them when a file is opened and saved again:
@@ -183,7 +183,7 @@ function editDist(a, b) { // Levenshtein, small strings only
   for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
   return prev[n];
 }
-// existing students whose name is close to a timetable name (Kaohom / Khaohom, Pimm / Pimmie): these need a person to decide
+// existing students whose name is close to a timetable name (e.g. Somchai / Somchay, Nina / Ninna): these need a person to decide
 function plSimilar(r) {
   const k = plKey(r.name); if (k.length < 3) return [];
   return S.students.filter(s => { const o = plKey(s.name); if (!o || o === k) return false; const d = editDist(k, o); return d <= (Math.min(k.length, o.length) >= 7 ? 2 : 1) || (Math.min(k.length, o.length) >= 3 && (o.startsWith(k) || k.startsWith(o))); }).map(s => s.id);
