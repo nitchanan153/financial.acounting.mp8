@@ -85,7 +85,7 @@ async function openSlip(invId, file) {
       const lim = await sample.limits().catch(() => null);
       if (!lim || !lim.images) throw { code: 'images_unavailable' };
       SLIP.data = normSlip(await sample.json(SLIP_PROMPT, { images: [file], modelTier: 'default' }));
-    } catch (e) { why = ({ not_granted: 'ไม่ได้อนุญาตให้ Claude อ่านรูป', images_unavailable: 'หน้านี้ส่งรูปให้ Claude อ่านไม่ได้', image_rejected: 'รูปนี้อ่านไม่ได้ ลองไฟล์อื่น', rate_limited: 'ใช้งานถี่เกินไป ลองใหม่สักครู่', invalid_json: 'อ่านสลิปไม่ออก', refused: 'อ่านสลิปไม่ได้' })[e && e.code] || 'อ่านสลิปไม่สำเร็จ'; }
+    } catch (e) { why = ({ not_granted: MP_CLOUD ? 'บัญชีนี้ใช้การอ่านสลิปไม่ได้ (ต้องเป็นผู้แก้ไข) หรือต้องเข้าสู่ระบบใหม่' : 'ไม่ได้อนุญาตให้ Claude อ่านรูป', unavailable: 'ระบบอ่านสลิปไม่ตอบ ลองใหม่สักครู่', images_unavailable: MP_CLOUD ? 'ยังไม่ได้ตั้งค่าการอ่านสลิป (ANTHROPIC_API_KEY ใน Vercel)' : 'หน้านี้ส่งรูปให้ Claude อ่านไม่ได้', image_rejected: 'รูปนี้อ่านไม่ได้ ลองไฟล์อื่น', rate_limited: 'ใช้งานถี่เกินไป ลองใหม่สักครู่', invalid_json: 'อ่านสลิปไม่ออก', refused: 'อ่านสลิปไม่ได้' })[e && e.code] || 'อ่านสลิปไม่สำเร็จ'; }
   } else why = 'อ่านสลิปอัตโนมัติไม่ได้ในหน้านี้';
   if (!SLIP || SLIP.file !== file) return; // closed or replaced meanwhile
   if (!SLIP.data) { SLIP.state = 'manual'; SLIP.note = why + ' · กรอกยอดจากสลิปเอง'; SLIP.data = normSlip({ amount: invDue(inv), date: todayISO() }); SLIP.guess = true; return renderSlip(); }
@@ -179,4 +179,14 @@ function renderSlip() {
   on('slip-save', async () => { read(); const vv = slipVerdict(); if (!(vv.amt > 0)) return; SLIP.state = 'saving'; const acc = SLIP.acc; renderSlip(); await saveSlip([{ inv: vv.inv, amount: vv.amt }], acc, vv.equal ? 'บันทึกจากสลิป' : 'บันทึกจากสลิป (ยอดไม่ตรงกับใบแจ้งหนี้)'); });
   on('slip-family', async () => { read(); const vv = slipVerdict(); if (!vv.family) return; SLIP.state = 'saving'; const acc = SLIP.acc; renderSlip(); await saveSlip(vv.family.map(i => ({ inv: i, amount: invDue(i) })), acc, 'บันทึกจากสลิป'); });
 }
-function viewSlip(id) { openModal(`${modalHead('สลิปโอนเงิน')}<div class="modal-b"><a href="${esc(slipSrc(id))}" target="_blank" rel="noopener" class="slip-img big"><img src="${esc(slipSrc(id))}" alt="สลิป" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'empty',textContent:'เปิดรูปสลิปนี้ไม่ได้'}))"></a></div><div class="modal-f"><span></span><div class="r"><button class="btn" data-act="close">ปิด</button></div></div>`, 'narrow'); }
+function viewSlip(id) {
+  openModal(`${modalHead('สลิปโอนเงิน')}<div class="modal-b"><div id="slip-big"><div class="empty">กำลังเปิดรูป…</div></div></div><div class="modal-f"><span></span><div class="r"><button class="btn" data-act="close">ปิด</button></div></div>`, 'narrow');
+  const fail = () => { const b = $('#slip-big'); if (b) b.innerHTML = '<div class="empty">เปิดรูปสลิปนี้ไม่ได้</div>'; };
+  slipUrl(id).then(u => {
+    const b = $('#slip-big'); if (!b) return;
+    b.innerHTML = `<a href="${esc(u)}" target="_blank" rel="noopener" class="slip-img big"><img src="${esc(u)}" alt="สลิป"></a>`;
+    b.querySelector('img').onerror = fail;
+  }, fail);
+}
+// claude.ai serves an asset at /_blob/<id>; the website keeps slip images in Firestore and hands back a blob: URL
+async function slipUrl(id) { const a = await capAssets(); return a && a.url ? a.url(id) : slipSrc(id); }

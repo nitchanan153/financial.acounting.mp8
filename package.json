@@ -1,0 +1,8 @@
+{
+  "name": "mp-billing",
+  "private": true,
+  "type": "module",
+  "description": "Morpheus tuition billing: static page (dist/) and the slip-reading function (api/) for Vercel",
+  "engines": { "node": ">=20" },
+  "dependencies": { "jose": "^6.2.19" }
+}

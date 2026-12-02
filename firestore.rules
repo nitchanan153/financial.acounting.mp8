@@ -1,0 +1,41 @@
+rules_version = '2';
+// Morpheus รายรับค่าเรียน (website build).
+// Paste into Firebase console › Firestore Database › Rules, then Publish.
+//
+// Who may open the app: access/{email} = { role: 'owner' | 'editor' | 'viewer' } (email in lower case).
+//   owner  : everything, and adds/removes other accounts (ข้อมูลหลัก › ผู้ใช้งาน)
+//   editor : reads and changes the data
+//   viewer : reads only
+// The first owner is added by hand in the console: Firestore › access › document id = the Gmail address,
+// field role (string) = owner. The app can never create, change or remove an owner.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email is string; }
+    function me() { return request.auth.token.email.lower(); }
+    // a missing access document makes get() fail, which denies
+    function roleIs(roles) { return signedIn() && get(/databases/$(database)/documents/access/$(me())).data.role in roles; }
+    function canRead() { return roleIs(['owner', 'editor', 'viewer']); }
+    function canEdit() { return roleIs(['owner', 'editor']); }
+    function isOwner() { return roleIs(['owner']); }
+    function dataColl(c) { return c in ['settings', 'teachers', 'accounts', 'students', 'courses', 'invoices', 'usage', 'slips']; }
+
+    match /access/{email} {
+      allow get: if signedIn() && email == me();
+      allow read: if isOwner();
+      allow create: if isOwner() && email != me() && request.resource.data.role in ['editor', 'viewer'];
+      allow update: if isOwner() && email != me() && request.resource.data.role in ['editor', 'viewer'] && resource.data.role != 'owner';
+      allow delete: if isOwner() && email != me() && resource.data.role != 'owner';
+    }
+
+    // names and photos shown next to checks and edits; each person writes their own, the owner imports old ones
+    match /people/{uid} {
+      allow read: if canRead();
+      allow write: if (request.auth != null && request.auth.uid == uid && canRead()) || isOwner();
+    }
+
+    match /{coll}/{id} {
+      allow read: if dataColl(coll) && canRead();
+      allow write: if dataColl(coll) && canEdit();
+    }
+  }
+}

@@ -191,7 +191,8 @@ table.t{width:100%;border-collapse:collapse;font-size:13.5px}
 .totals{display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-variant-numeric:tabular-nums}
 .totals .big{font-size:20px;font-weight:700}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:10px 16px;border-radius:10px;z-index:90;box-shadow:var(--shadow);font-size:13.5px;max-width:90vw}
-.seg{display:inline-flex;align-self:flex-start;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg{display:inline-flex;align-self:flex-start;border:1px solid var(--line);border-radius:8px;overflow:hidden;max-width:100%;overflow-x:auto}
+.seg button{flex:none;white-space:nowrap}
 .seg button{border:0;background:var(--surface);padding:6px 12px;cursor:pointer;color:var(--ink-2)}
 .seg button+button{border-left:1px solid var(--line)}
 .seg button.on{background:var(--accent);color:var(--accent-ink)}
@@ -379,3 +380,20 @@ button.chk-by{cursor:pointer}button.chk-by:hover{text-decoration:line-through}
 .paper .d-paysum .ps-g{padding:7px 14px 1px;font-size:12px;font-weight:700;color:#123f5e;letter-spacing:.2px}
 .paper .d-paysum .ps-r.sub{font-weight:600;color:#123f5e;background:#f2f7fb}
 #stu-import:empty,#tch-import:empty{display:none}
+/* website build: sign-in screen, signed-in account, moving data in, accounts */
+.gate{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:var(--bg)}
+.gate-card{width:min(420px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:28px 26px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
+.gate-card h1{margin:0;font-size:20px}
+.gate-card p{margin:0}
+.gate-logo{width:200px;max-width:70%;height:auto}
+.gate-btn{min-width:240px;justify-content:center}
+.gate-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.gate-err{color:var(--bad)}
+#acct{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+#acct:empty{display:none}
+.acct-mail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+.linkbtn{background:none;border:0;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline}
+.mv{display:flex;flex-direction:column;gap:12px}
+.mv h2{margin:0}
+.mv p{margin:0}
+.mv-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px}

@@ -26,7 +26,7 @@ function shell() {
         <a href="#payments" data-r="payments">${I.cash}รับเงิน</a>
         <a href="#master" data-r="master">${I.gear}ข้อมูลหลัก</a>
       </nav>
-      <div class="side-foot"><div id="conn"></div><div id="stamp"></div></div>
+      <div class="side-foot"><div id="conn"></div><div id="stamp"></div><div id="acct"></div></div>
     </aside>
     <main id="main"></main>
   </div>
@@ -51,6 +51,7 @@ function render() {
   const conn = { connecting: ['', 'กำลังเชื่อมต่อ…'], db: ['ok', 'บันทึกออนไลน์อัตโนมัติ'], slow: ['warn', 'เชื่อมต่อช้า'], local: ['warn', 'โหมดทดลอง (ไม่บันทึก)'], error: ['bad', 'เชื่อมต่อไม่สำเร็จ'] }[S.mode];
   $('#conn').innerHTML = `<span class="dot ${conn[0]}"></span>${conn[1]}`;
   $('#stamp').textContent = `${S.students.length} นักเรียน · ${S.courses.length} วิชา`;
+  $('#acct').innerHTML = acctHTML();
   const fk = focusKey(document.activeElement), ae = document.activeElement, sel = fk && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
   $('#main').innerHTML = banners() + (VIEWS[r] || VIEWS.dashboard)();
   AFTER[r] && AFTER[r]();
@@ -311,9 +312,10 @@ function viewPayments() {
 /* ================= master data ================= */
 function viewMaster() {
   const tab = S.ui.masterTab;
-  const tabs = [['school', 'ข้อมูลโรงเรียน'], ['students', 'นักเรียน & วิชาที่เรียน'], ['teachers', 'ครู'], ['accounts', 'บัญชีรับเงิน'], ['pricing', 'ราคาค่าเรียน'], ['import', 'นำเข้าข้อมูล']];
+  const tabs = [['school', 'ข้อมูลโรงเรียน'], ['students', 'นักเรียน & วิชาที่เรียน'], ['teachers', 'ครู'], ['accounts', 'บัญชีรับเงิน'], ['pricing', 'ราคาค่าเรียน'], ['import', 'นำเข้าข้อมูล'], ...moveTabs()];
+  if (!MASTER[tab] || !tabs.some(t => t[0] === tab)) S.ui.masterTab = 'school';
   return `<div class="page-head"><div><h1>ข้อมูลหลัก</h1><p>ข้อมูลที่ใช้ออกบิลและคำนวณยอดอัตโนมัติ</p></div></div>
-  <div class="seg" role="tablist">${tabs.map(([k, l]) => `<button role="tab" class="${tab === k ? 'on' : ''}" data-act="master-tab" data-v="${k}">${l}</button>`).join('')}</div>${MASTER[tab]()}`;
+  <div class="seg" role="tablist">${tabs.map(([k, l]) => `<button role="tab" class="${S.ui.masterTab === k ? 'on' : ''}" data-act="master-tab" data-v="${k}">${l}</button>`).join('')}</div>${MASTER[S.ui.masterTab]()}`;
 }
 const MASTER = {
   school() {
@@ -418,7 +420,10 @@ function pricingBarHTML() {
   const moved = JSON.stringify(pricing()) !== fd.base && S.settings.editedBy !== ME.id;
   return `<div class="banner toolbar" style="justify-content:space-between"><span><b>ราคาที่แก้ยังไม่ได้บันทึก</b> ค่าที่พิมพ์ไว้ยังอยู่แม้หน้าโหลดข้อมูลใหม่ กด “บันทึกราคา” เพื่อใช้${moved ? ` · <span class="warn-t">ระหว่างนี้ ${esc(editedLine(S.settings))} บันทึกแล้วจะใช้ค่าของคุณแทน</span>` : ''}</span><span class="toolbar"><button class="btn primary sm" data-act="save-pricing">บันทึกราคา</button><button class="btn ghost sm" data-act="pricing-discard">ยกเลิกที่แก้</button></span></div>`;
 }
-const renderPricingBar = () => { const el = $('#pricing-bar'); if (el) el.innerHTML = pricingBarHTML(); };
+// redraw a bar only when its content changes: replacing the buttons while the mouse is down on one (the field being
+// left fires 'change' on mousedown) swallowed the click, so the first press of บันทึก did nothing
+function setBar(el, html) { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } }
+const renderPricingBar = () => setBar($('#pricing-bar'), pricingBarHTML());
 function pricingHistoryHTML() {
   const h = S.pricingHistory || []; if (!h.length) return '<p class="muted small">ประวัติการแก้ราคาจะแสดงที่นี่ (เก็บ 30 ครั้งล่าสุด: ใคร เมื่อไร ราคาก่อนและหลัง)</p>';
   wantPeople(h.map(x => x.by));
@@ -434,5 +439,5 @@ function schoolDraftUpdate(e) {
   const el = e.target; if (!el.id || !el.id.startsWith('set-')) return;
   const fd = FD.school || (FD.school = { base: schoolPart(S.settings), values: {}, ack: false });
   fd.values[el.id.slice(4)] = el.value;
-  const b = $('#school-bar'); if (b) b.innerHTML = schoolBarHTML();
+  setBar($('#school-bar'), schoolBarHTML());
 }

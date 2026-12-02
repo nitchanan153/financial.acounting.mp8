@@ -201,7 +201,8 @@ table.t{width:100%;border-collapse:collapse;font-size:13.5px}
 .totals{display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-variant-numeric:tabular-nums}
 .totals .big{font-size:20px;font-weight:700}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:10px 16px;border-radius:10px;z-index:90;box-shadow:var(--shadow);font-size:13.5px;max-width:90vw}
-.seg{display:inline-flex;align-self:flex-start;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg{display:inline-flex;align-self:flex-start;border:1px solid var(--line);border-radius:8px;overflow:hidden;max-width:100%;overflow-x:auto}
+.seg button{flex:none;white-space:nowrap}
 .seg button{border:0;background:var(--surface);padding:6px 12px;cursor:pointer;color:var(--ink-2)}
 .seg button+button{border-left:1px solid var(--line)}
 .seg button.on{background:var(--accent);color:var(--accent-ink)}
@@ -389,11 +390,252 @@ button.chk-by{cursor:pointer}button.chk-by:hover{text-decoration:line-through}
 .paper .d-paysum .ps-g{padding:7px 14px 1px;font-size:12px;font-weight:700;color:#123f5e;letter-spacing:.2px}
 .paper .d-paysum .ps-r.sub{font-weight:600;color:#123f5e;background:#f2f7fb}
 #stu-import:empty,#tch-import:empty{display:none}
+/* website build: sign-in screen, signed-in account, moving data in, accounts */
+.gate{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:var(--bg)}
+.gate-card{width:min(420px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:28px 26px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
+.gate-card h1{margin:0;font-size:20px}
+.gate-card p{margin:0}
+.gate-logo{width:200px;max-width:70%;height:auto}
+.gate-btn{min-width:240px;justify-content:center}
+.gate-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.gate-err{color:var(--bad)}
+#acct{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+#acct:empty{display:none}
+.acct-mail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+.linkbtn{background:none;border:0;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline}
+.mv{display:flex;flex-direction:column;gap:12px}
+.mv h2{margin:0}
+.mv p{margin:0}
+.mv-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px}
 
 </style>
 </head>
 <body>
 <script>
+const MP_FIREBASE = {"apiKey": "", "authDomain": "", "projectId": "", "storageBucket": "", "messagingSenderId": "", "appId": ""};
+/* ================= website build (Vercel + Firebase) =================
+   On claude.ai the page gets its database, the signed-in person, downloads, slip images and Claude from window.claude.
+   The website has no window.claude, so this file provides the same claude.use(name) on Firebase:
+   Google sign-in, Firestore for the data and the slip images, and /api/read-slip (Claude API, server side) for slips.
+   Who may open the app is kept in access/{email} = { role: owner | editor | viewer }; firestore.rules enforces it.
+   build.py puts this file (and MP_FIREBASE from firebase-config.json) only into the website build. */
+const MP_CLOUD = (() => {
+  if (window.claude || typeof MP_FIREBASE === 'undefined' || !MP_FIREBASE) return null;
+  const SDK = '13.4.0';
+  const SDK_SRC = n => [`https://www.gstatic.com/firebasejs/${SDK}/firebase-${n}-compat.js`, `https://cdn.jsdelivr.net/npm/firebase@${SDK}/firebase-${n}-compat.js`];
+  const ROLE_NAME = { owner: 'เจ้าของ', editor: 'แก้ไขได้', viewer: 'ดูอย่างเดียว' };
+  const st = { auth: null, fs: null, user: null, role: '', email: '', name: '' };
+  let release; const ready = new Promise(r => (release = r));
+  const memo = {};
+  const CAPS = { db: () => (memo.db ||= dbCap()), user: () => (memo.user ||= userCap()), downloads: () => (memo.dl ||= dlCap()), assets: () => (memo.assets ||= assetCap()), sample: () => (memo.sample ||= sampleCap()) };
+  window.claude = { use: name => ready.then(() => (CAPS[name] ? CAPS[name]() : null)) };
+
+  // Firestore says 'permission-denied', the app (written for claude.ai) checks 'permission_denied'
+  const codeOf = e => String((e && e.code) || '').replace(/^(auth|firestore)\//, '').replace(/-/g, '_');
+  const mapErr = e => Object.assign(new Error((e && e.message) || 'error'), { code: codeOf(e) || 'unknown' });
+  const call = fn => { try { return Promise.resolve(fn()).catch(e => { throw mapErr(e); }); } catch (e) { return Promise.reject(mapErr(e)); } };
+  const normEmail = s => String(s || '').trim().toLowerCase();
+  const nowISO = () => new Date().toISOString();
+
+  /* ---------- loading the Firebase SDK (gstatic, jsdelivr if that fails) ---------- */
+  const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => { s.remove(); rej(new Error('load ' + src)); }; document.head.appendChild(s); });
+  async function loadSdk() {
+    for (const n of ['app', 'auth', 'firestore']) {
+      let ok = false;
+      for (const src of SDK_SRC(n)) { try { await loadScript(src); ok = true; break; } catch (e) { /* try the next copy */ } }
+      if (!ok) throw new Error('sdk');
+    }
+  }
+
+  /* ---------- the screen in front of the app until someone with access is signed in ---------- */
+  function gate(kind, info) {
+    let el = document.getElementById('gate');
+    if (!kind) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'gate'; el.className = 'gate'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); document.body.appendChild(el); }
+    const body = {
+      loading: () => '<p class="muted">กำลังเปิด…</p>',
+      signin: () => `<p>เข้าสู่ระบบด้วยบัญชี Google ที่เจ้าของเพิ่มไว้</p><button class="btn primary gate-btn" id="gate-google">เข้าสู่ระบบด้วย Google</button>${info ? `<p class="gate-err" role="alert">${esc(info)}</p>` : ''}`,
+      denied: () => `<p>บัญชี <b>${esc(info)}</b> ยังไม่มีสิทธิ์เปิดแอปนี้</p><p class="muted">ให้เจ้าของเพิ่มอีเมลนี้ที่ ข้อมูลหลัก › ผู้ใช้งาน แล้วกด "ลองอีกครั้ง"</p><div class="gate-row"><button class="btn primary" id="gate-retry">ลองอีกครั้ง</button><button class="btn" id="gate-out">ใช้บัญชีอื่น</button></div>`,
+      error: () => `<p class="gate-err" role="alert">${esc(info)}</p><div class="gate-row"><button class="btn" id="gate-reload">เปิดหน้าใหม่</button>${st.auth && st.auth.currentUser ? '<button class="btn" id="gate-out">ออกจากระบบ</button>' : ''}</div>`,
+    }[kind]();
+    el.innerHTML = `<div class="gate-card"><img class="gate-logo" src="${LOGO_SRC}" alt="Morpheus Academy"><h1>ระบบรายรับค่าเรียน</h1>${body}</div>`;
+    const on = (id, fn) => { const b = el.querySelector('#' + id); if (b) b.onclick = fn; };
+    on('gate-google', signIn); on('gate-out', signOut); on('gate-reload', () => location.reload());
+    on('gate-retry', () => { gate('loading'); checkAccess(st.auth.currentUser); });
+    const first = el.querySelector('button'); if (first) first.focus();
+  }
+
+  const AUTH_TEXT = {
+    'unauthorized_domain': 'โดเมนของหน้านี้ยังไม่ได้เพิ่มใน Firebase (Authentication › Settings › Authorized domains)',
+    'operation_not_allowed': 'ยังไม่ได้เปิดการเข้าสู่ระบบด้วย Google ใน Firebase (Authentication › Sign-in method)',
+    'network_request_failed': 'เชื่อมต่ออินเทอร์เน็ตไม่ได้ ลองอีกครั้ง',
+    'too_many_requests': 'ลองหลายครั้งเกินไป รอสักครู่แล้วลองใหม่',
+    'user_disabled': 'บัญชีนี้ถูกปิดใน Firebase',
+    'internal_error': 'เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง',
+  };
+  async function signIn() {
+    const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
+    try { await st.auth.signInWithPopup(p); }
+    catch (e) {
+      const c = codeOf(e);
+      if (c === 'popup_blocked' || c === 'operation_not_supported_in_this_environment') { try { await st.auth.signInWithRedirect(p); } catch (e2) { gate('signin', AUTH_TEXT[codeOf(e2)] || 'เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง'); } return; }
+      if (c === 'popup_closed_by_user' || c === 'cancelled_popup_request' || c === 'user_cancelled') return;
+      gate('signin', AUTH_TEXT[c] || `เข้าสู่ระบบไม่สำเร็จ (${c || 'ไม่ทราบสาเหตุ'})`);
+    }
+  }
+  async function signOut() {
+    try { if (st.auth) await st.auth.signOut(); } catch (e) { /* reload anyway */ }
+    try { if (st.fs) { await st.fs.terminate(); await st.fs.clearPersistence(); } } catch (e) { /* another tab still open */ }
+    location.reload();
+  }
+
+  async function checkAccess(u) {
+    const email = normEmail(u.email);
+    if (!email || u.emailVerified === false) return gate('denied', email || 'ไม่มีอีเมล');
+    let role = '';
+    try { const s = await st.fs.doc('access/' + email).get(); role = s.exists ? String(s.data().role || '') : ''; }
+    catch (e) {
+      const c = codeOf(e);
+      if (c !== 'permission_denied') return gate('error', c === 'unavailable' ? 'เชื่อมต่อฐานข้อมูลไม่ได้ ตรวจอินเทอร์เน็ตแล้วเปิดหน้าใหม่' : `เปิดฐานข้อมูลไม่สำเร็จ (${c || 'ไม่ทราบสาเหตุ'}) ตรวจว่าได้สร้าง Firestore Database และใส่ firestore.rules แล้ว`);
+    }
+    if (!ROLE_NAME[role]) return gate('denied', email);
+    if (st.user) return gate(null); // signed in already (retry after the owner added this account)
+    st.user = u; st.role = role; st.email = email; st.name = u.displayName || email;
+    // the person's own name and photo, so checks and edits show who did them
+    st.fs.doc('people/' + u.uid).set({ name: st.name, email, avatarUrl: u.photoURL || '', at: nowISO() }, { merge: true }).catch(() => {});
+    gate(null); release();
+    if (typeof scheduleRender === 'function') scheduleRender();
+  }
+
+  async function start() {
+    gate('loading');
+    if (!MP_FIREBASE.projectId || !MP_FIREBASE.apiKey) return gate('error', 'ยังไม่ได้ตั้งค่า Firebase ใส่ค่า firebaseConfig ใน firebase-config.json แล้ว build ใหม่');
+    try { await loadSdk(); } catch (e) { return gate('error', 'โหลดระบบเข้าสู่ระบบไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วเปิดหน้าใหม่'); }
+    const { emulators, ...cfg } = MP_FIREBASE;
+    firebase.initializeApp(cfg);
+    st.auth = firebase.auth(); st.fs = firebase.firestore();
+    st.fs.settings({ ignoreUndefinedProperties: true });
+    if (emulators) { // tests only
+      if (emulators.auth) st.auth.useEmulator(emulators.auth);
+      if (emulators.firestore) st.fs.useEmulator(emulators.firestore[0], emulators.firestore[1]);
+    }
+    // keep a copy in the browser: opening the app again then reads only what changed, which keeps the free
+    // Firestore quota (50,000 reads a day) far away; the copy is wiped on sign-out
+    await st.fs.enablePersistence({ synchronizeTabs: true }).catch(() => { /* private window or old browser: works without */ });
+    st.auth.getRedirectResult().catch(e => gate('signin', AUTH_TEXT[codeOf(e)] || 'เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง'));
+    st.auth.onAuthStateChanged(u => {
+      if (!u) { if (st.user) return location.reload(); return gate('signin'); }
+      if (st.user && st.user.uid !== u.uid) return location.reload(); // another account: start clean
+      if (!st.user) { gate('loading'); checkAccess(u); }
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else setTimeout(start);
+
+  /* ---------- capabilities, shaped like claude.ai's ---------- */
+  function dbCap() {
+    const fs = st.fs;
+    const ref = r => ({ id: r.id, path: r.path,
+      get: () => call(() => r.get()), set: (d, o) => call(() => (o ? r.set(d, o) : r.set(d))), update: d => call(() => r.update(d)), delete: () => call(() => r.delete()),
+      onSnapshot: (cb, err) => r.onSnapshot(cb, e => err && err(mapErr(e))) });
+    const coll = c => { const q = fs.collection(c); return { id: q.id, path: q.path, doc: id => ref(id ? q.doc(id) : q.doc()), get: () => call(() => q.get()), onSnapshot: (cb, err) => q.onSnapshot(cb, e => err && err(mapErr(e))) }; };
+    return { collection: coll, doc: p => ref(fs.doc(p)) };
+  }
+  function userCap() {
+    const cache = new Map(); // id -> { p: profile | null, at }
+    const u = st.user;
+    cache.set(u.uid, { p: { name: st.name, avatarUrl: u.photoURL || '' }, at: Infinity });
+    return {
+      id: async () => u.uid,
+      me: async () => ({ id: u.uid, name: st.name, avatarUrl: u.photoURL || '', email: st.email }),
+      profiles: async ids => {
+        const now = Date.now();
+        const want = [...new Set(ids)].filter(id => typeof id === 'string' && id && !id.includes('/') && !(cache.has(id) && (cache.get(id).p || now - cache.get(id).at < 60000)));
+        await Promise.all(want.map(id => st.fs.doc('people/' + id).get().then(s => cache.set(id, { p: s.exists ? { name: s.data().name || '', avatarUrl: s.data().avatarUrl || '' } : null, at: now }), () => cache.set(id, { p: null, at: now }))));
+        const out = {}; for (const id of ids) { const c = cache.get(id); if (c && c.p) out[id] = c.p; }
+        return out;
+      },
+    };
+  }
+  function dlCap() {
+    return { save: async ({ filename, data }) => {
+      const blob = data instanceof Blob ? data : new Blob([data]), url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } };
+  }
+  // slip images live in Firestore (slips/{id}.data = JPEG data URL), kept under Firestore's 1 MB per document
+  function assetCap() {
+    const urls = new Map();
+    return {
+      upload: async file => { const data = await shrinkImage(file, 1568, 650000); const r = st.fs.collection('slips').doc(); await call(() => r.set({ data, type: 'image/jpeg', name: String(file.name || ''), at: nowISO(), by: st.user.uid })); return { id: r.id }; },
+      delete: async id => call(() => st.fs.doc('slips/' + id).delete()),
+      url: async id => {
+        if (urls.has(id)) return urls.get(id);
+        const s = await call(() => st.fs.doc('slips/' + id).get()); if (!s.exists) throw Object.assign(new Error('not found'), { code: 'not_found' });
+        const u = URL.createObjectURL(await (await fetch(s.data().data)).blob()); urls.set(id, u); return u;
+      },
+    };
+  }
+  // reading a slip: /api/read-slip calls the Claude API with the school's key (set in Vercel); without a key the
+  // slip is typed in by hand, as on claude.ai when reading is not available
+  function sampleCap() {
+    let on;
+    const auth = async () => 'Bearer ' + await st.user.getIdToken();
+    return {
+      limits: async () => {
+        if (on === undefined) { try { const r = await fetch('/api/read-slip', { headers: { Authorization: await auth() } }); on = r.ok && (await r.json()).enabled === true; } catch (e) { on = false; } }
+        return { images: on, text: on };
+      },
+      json: async (prompt, opts) => {
+        const img = opts && opts.images && opts.images[0]; if (!img) throw Object.assign(new Error('no image'), { code: 'invalid_argument' });
+        const dataUrl = await shrinkImage(img, 1568, 1500000);
+        let r, j = {};
+        try { r = await fetch('/api/read-slip', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: await auth() }, body: JSON.stringify({ prompt, image: { mediaType: 'image/jpeg', data: dataUrl.slice(dataUrl.indexOf(',') + 1) } }) }); j = await r.json().catch(() => ({})); }
+        catch (e) { throw Object.assign(new Error('network'), { code: 'unavailable' }); }
+        if (!r.ok) throw Object.assign(new Error(j.error || 'read failed'), { code: j.code || (r.status === 429 ? 'rate_limited' : r.status === 401 || r.status === 403 ? 'not_granted' : 'unavailable') });
+        return j.json;
+      },
+    };
+  }
+  // shrinkImage() is in move.js (also used by the claude.ai export)
+
+  /* ---------- for the app: who is signed in, the access list, moving data in from claude.ai ---------- */
+  const IMPORT_COLLS = ['settings', 'teachers', 'accounts', 'students', 'courses', 'invoices', 'usage'];
+  return {
+    get role() { return st.role; }, get email() { return st.email; }, get name() { return st.name; },
+    ROLE_NAME, ready, signOut,
+    watchAccess(cb) { return st.fs.collection('access').onSnapshot(s => cb(s.docs.map(d => ({ email: d.id, ...d.data() })).sort((a, b) => a.email.localeCompare(b.email))), e => cb(null, mapErr(e))); },
+    async setAccess(email, role) {
+      email = normEmail(email);
+      if (!/^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/.test(email)) throw Object.assign(new Error('email'), { code: 'bad_email' });
+      if (!['editor', 'viewer'].includes(role)) throw Object.assign(new Error('role'), { code: 'bad_role' });
+      return call(() => st.fs.doc('access/' + email).set({ role, addedBy: st.email, addedAt: nowISO() }));
+    },
+    removeAccess: email => call(() => st.fs.doc('access/' + normEmail(email)).delete()),
+    // a file from "ดาวน์โหลดข้อมูลทั้งหมด" in the claude.ai app: every document keeps its id, so importing again
+    // overwrites the same documents and adds nothing twice
+    async importBackup(b, progress) {
+      if (st.role !== 'owner') throw Object.assign(new Error('owner only'), { code: 'permission_denied' });
+      if (!b || b.format !== 'mp-billing-backup' || !b.docs) throw Object.assign(new Error('not a backup'), { code: 'bad_file' });
+      const ops = [];
+      for (const c of IMPORT_COLLS) for (const [id, d] of Object.entries(b.docs[c] || {})) ops.push([c, id, d]);
+      for (const [id, p] of Object.entries(b.people || {})) ops.push(['people', id, { name: String((p && p.name) || ''), avatarUrl: String((p && p.avatarUrl) || ''), from: 'claude.ai' }]);
+      for (const [id, s] of Object.entries(b.slips || {})) if (s && s.data) ops.push(['slips', id, { data: s.data, type: s.type || 'image/jpeg', at: s.at || b.exportedAt || nowISO(), from: 'claude.ai' }]);
+      // one write per document, a few at a time (a batch would hit the rules' limit on access checks per request)
+      const bad = []; let done = 0, next = 0;
+      const worker = async () => {
+        while (next < ops.length) {
+          const [c, id, d] = ops[next++];
+          if (new Blob([JSON.stringify(d)]).size > 1000000) { bad.push(`${c}/${id}: ใหญ่เกิน 1 MB`); continue; }
+          try { await call(() => st.fs.collection(c).doc(id).set(d)); done++; } catch (e) { bad.push(`${c}/${id}: ${e.code || e.message}`); }
+          if (progress) progress(done + bad.length, ops.length);
+        }
+      };
+      await Promise.all(Array.from({ length: 8 }, worker));
+      return { written: done, total: ops.length, bad };
+    },
+  };
+})();
+
 'use strict';
 /* ================= utilities ================= */
 const $ = (s, el = document) => el.querySelector(s);
@@ -495,6 +737,7 @@ const CLASS_STATUS = {
 
 /* ================= data layer ================= */
 let DB = null;
+const RAW = {}; // the last snapshot of each collection, as stored (move.js exports it)
 // every saved document records who saved it and when, so a change nobody expected can be traced (shown as "แก้ล่าสุดโดย")
 const STAMPED = new Set(['invoices', 'students', 'courses', 'teachers', 'accounts']);
 // what was typed on a page form (pricing, school details) and not saved yet: kept in memory, so redrawing the page
@@ -536,6 +779,7 @@ const WRITE_DENIED = ['invalid_argument', 'permission_denied', 'unauthenticated'
 function writeErrorText(e) {
   const c = e && e.code;
   if (!DB) return 'หน้านี้ไม่ได้เชื่อมฐานข้อมูล (ยังไม่ได้เข้าสู่ระบบ claude.ai หรือเปิดจากไฟล์ที่ดาวน์โหลดไว้) เปิดแอปจากลิงก์ claude.ai แล้วเข้าสู่ระบบด้วยบัญชีเจ้าของ';
+  if (WRITE_DENIED.includes(c) && MP_CLOUD) return 'บัญชีนี้มีสิทธิ์ดูอย่างเดียว ให้เจ้าของเปลี่ยนเป็น "แก้ไขได้" ที่ ข้อมูลหลัก › ผู้ใช้งาน';
   if (WRITE_DENIED.includes(c)) return 'บัญชีที่เปิดอยู่มีสิทธิ์ดูอย่างเดียว (เช่น เปิดจากลิงก์สาธารณะด้วยบัญชีอื่น) เปิดด้วยบัญชีเจ้าของแอป หรือให้เจ้าของแชร์สิทธิ์แก้ไขให้บัญชีนี้';
   if (c === 'quota_exceeded') return 'พื้นที่ฐานข้อมูลเต็ม ลบข้อมูลเดือนเก่าที่ไม่ใช้ก่อน';
   if (c === 'resource_exhausted') return 'บันทึกถี่เกินไป รอสักครู่';
@@ -569,7 +813,7 @@ async function connect() {
   db.doc('settings/importIssues').onSnapshot(snap => { S.importIssues = snap.exists ? snap.data() : null; scheduleRender(); }, () => {});
   db.doc('settings/plannerMap').onSnapshot(snap => { S.plannerMap = snap.exists ? JSON.parse(JSON.stringify(snap.data())) : null; }, () => {});
   db.doc('settings/pricingHistory').onSnapshot(snap => { S.pricingHistory = snap.exists ? JSON.parse(JSON.stringify(snap.data().items || [])) : []; scheduleRender(); }, () => {});
-  for (const c of COLLS) db.collection(c).onSnapshot(snap => { S[c] = snap.docs.map(d => { const o = { ...JSON.parse(JSON.stringify(d.data())), id: d.id }; return NORM[c] ? NORM[c](o) : o; }); invalidate(); if (!snap.metadata.fromCache) done(c); else scheduleRender(); }, onErr());
+  for (const c of COLLS) db.collection(c).onSnapshot(snap => { RAW[c] = snap; S[c] = snap.docs.map(d => { const o = { ...JSON.parse(JSON.stringify(d.data())), id: d.id }; return NORM[c] ? NORM[c](o) : o; }); invalidate(); if (!snap.metadata.fromCache) done(c); else scheduleRender(); }, onErr());
 }
 
 /* ================= domain ================= */
@@ -705,7 +949,7 @@ function wantPeople(ids) { // called while drawing: resolve names in the backgro
 }
 const personName = id => (PEOPLE[id] && PEOPLE[id].name) || (id && id === ME.id ? (ME.name || 'ฉัน') : 'ผู้ใช้');
 async function toggleCheck(invId) {
-  if (!ME.id) return toast('ต้องเข้าสู่ระบบ claude.ai ก่อน จึงจะเช็คและบันทึกชื่อได้');
+  if (!ME.id) return toast(`ต้องเข้าสู่ระบบ${MP_CLOUD ? '' : ' claude.ai'} ก่อน จึงจะเช็คและบันทึกชื่อได้`);
   const inv = S.invoices.find(i => i.id === invId); if (!inv) return;
   const d = JSON.parse(JSON.stringify(inv)), before = checkedBy(d), had = before.some(c => c.id === ME.id);
   d.checkedBy = had ? before.filter(c => c.id !== ME.id) : before.concat([{ id: ME.id, at: new Date().toISOString() }]);
@@ -817,7 +1061,7 @@ function shell() {
         <a href="#payments" data-r="payments">${I.cash}รับเงิน</a>
         <a href="#master" data-r="master">${I.gear}ข้อมูลหลัก</a>
       </nav>
-      <div class="side-foot"><div id="conn"></div><div id="stamp"></div></div>
+      <div class="side-foot"><div id="conn"></div><div id="stamp"></div><div id="acct"></div></div>
     </aside>
     <main id="main"></main>
   </div>
@@ -842,6 +1086,7 @@ function render() {
   const conn = { connecting: ['', 'กำลังเชื่อมต่อ…'], db: ['ok', 'บันทึกออนไลน์อัตโนมัติ'], slow: ['warn', 'เชื่อมต่อช้า'], local: ['warn', 'โหมดทดลอง (ไม่บันทึก)'], error: ['bad', 'เชื่อมต่อไม่สำเร็จ'] }[S.mode];
   $('#conn').innerHTML = `<span class="dot ${conn[0]}"></span>${conn[1]}`;
   $('#stamp').textContent = `${S.students.length} นักเรียน · ${S.courses.length} วิชา`;
+  $('#acct').innerHTML = acctHTML();
   const fk = focusKey(document.activeElement), ae = document.activeElement, sel = fk && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
   $('#main').innerHTML = banners() + (VIEWS[r] || VIEWS.dashboard)();
   AFTER[r] && AFTER[r]();
@@ -1102,9 +1347,10 @@ function viewPayments() {
 /* ================= master data ================= */
 function viewMaster() {
   const tab = S.ui.masterTab;
-  const tabs = [['school', 'ข้อมูลโรงเรียน'], ['students', 'นักเรียน & วิชาที่เรียน'], ['teachers', 'ครู'], ['accounts', 'บัญชีรับเงิน'], ['pricing', 'ราคาค่าเรียน'], ['import', 'นำเข้าข้อมูล']];
+  const tabs = [['school', 'ข้อมูลโรงเรียน'], ['students', 'นักเรียน & วิชาที่เรียน'], ['teachers', 'ครู'], ['accounts', 'บัญชีรับเงิน'], ['pricing', 'ราคาค่าเรียน'], ['import', 'นำเข้าข้อมูล'], ...moveTabs()];
+  if (!MASTER[tab] || !tabs.some(t => t[0] === tab)) S.ui.masterTab = 'school';
   return `<div class="page-head"><div><h1>ข้อมูลหลัก</h1><p>ข้อมูลที่ใช้ออกบิลและคำนวณยอดอัตโนมัติ</p></div></div>
-  <div class="seg" role="tablist">${tabs.map(([k, l]) => `<button role="tab" class="${tab === k ? 'on' : ''}" data-act="master-tab" data-v="${k}">${l}</button>`).join('')}</div>${MASTER[tab]()}`;
+  <div class="seg" role="tablist">${tabs.map(([k, l]) => `<button role="tab" class="${S.ui.masterTab === k ? 'on' : ''}" data-act="master-tab" data-v="${k}">${l}</button>`).join('')}</div>${MASTER[S.ui.masterTab]()}`;
 }
 const MASTER = {
   school() {
@@ -1209,7 +1455,10 @@ function pricingBarHTML() {
   const moved = JSON.stringify(pricing()) !== fd.base && S.settings.editedBy !== ME.id;
   return `<div class="banner toolbar" style="justify-content:space-between"><span><b>ราคาที่แก้ยังไม่ได้บันทึก</b> ค่าที่พิมพ์ไว้ยังอยู่แม้หน้าโหลดข้อมูลใหม่ กด “บันทึกราคา” เพื่อใช้${moved ? ` · <span class="warn-t">ระหว่างนี้ ${esc(editedLine(S.settings))} บันทึกแล้วจะใช้ค่าของคุณแทน</span>` : ''}</span><span class="toolbar"><button class="btn primary sm" data-act="save-pricing">บันทึกราคา</button><button class="btn ghost sm" data-act="pricing-discard">ยกเลิกที่แก้</button></span></div>`;
 }
-const renderPricingBar = () => { const el = $('#pricing-bar'); if (el) el.innerHTML = pricingBarHTML(); };
+// redraw a bar only when its content changes: replacing the buttons while the mouse is down on one (the field being
+// left fires 'change' on mousedown) swallowed the click, so the first press of บันทึก did nothing
+function setBar(el, html) { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } }
+const renderPricingBar = () => setBar($('#pricing-bar'), pricingBarHTML());
 function pricingHistoryHTML() {
   const h = S.pricingHistory || []; if (!h.length) return '<p class="muted small">ประวัติการแก้ราคาจะแสดงที่นี่ (เก็บ 30 ครั้งล่าสุด: ใคร เมื่อไร ราคาก่อนและหลัง)</p>';
   wantPeople(h.map(x => x.by));
@@ -1225,7 +1474,7 @@ function schoolDraftUpdate(e) {
   const el = e.target; if (!el.id || !el.id.startsWith('set-')) return;
   const fd = FD.school || (FD.school = { base: schoolPart(S.settings), values: {}, ack: false });
   fd.values[el.id.slice(4)] = el.value;
-  const b = $('#school-bar'); if (b) b.innerHTML = schoolBarHTML();
+  setBar($('#school-bar'), schoolBarHTML());
 }
 
 /* ================= modal framework ================= */
@@ -1308,7 +1557,7 @@ function invoiceHTML() {
         <td><select class="input" data-p="${i}.toAccountId" aria-label="เข้าบัญชี">${S.accounts.map(a => opt(a.id, accShort(a), a.id === p.toAccountId)).join('')}</select></td>
         <td style="width:120px"><input class="input num" type="number" data-p="${i}.amount" value="${esc(p.amount)}" aria-label="ยอด"></td><td style="white-space:nowrap">${p.slipId ? `<button class="btn ghost sm" data-act="slip-view" data-v="${esc(p.slipId)}">สลิป</button>` : ''}<button class="btn ghost sm" data-act="payrow-del" data-i="${i}">ลบ</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">ยังไม่มีการชำระ</div>'}
       <div class="toolbar"><span class="muted small">เช็คยอดแล้วโดย</span>${checkedBy(d).map(c => `<span class="chk-by${c.id === ME.id ? ' me' : ''}">${esc(personName(c.id))}<small>${c.at ? esc(thDate(c.at.slice(0, 10))) : ''}</small></span>`).join('') || '<span class="muted small">ยังไม่มีใครเช็ค</span>'}${legacyChecks(d).length ? `<span class="muted small">· ชีตเดิม: ${legacyChecks(d).map(k => k === 'admin' ? 'Admin' : esc(tName(k).replace(/^Kru\s*/i, ''))).join(', ')}</span>` : ''}
-        <button class="btn ghost sm" data-act="chk-ed" ${ME.id ? '' : 'disabled title="ต้องเข้าสู่ระบบ claude.ai ก่อน"'}>${ME.id && checkedBy(d).some(c => c.id === ME.id) ? 'ยกเลิกการเช็คของฉัน' : '✓ ฉันเช็คแล้ว'}</button></div>
+        <button class="btn ghost sm" data-act="chk-ed" ${ME.id ? '' : `disabled title="ต้องเข้าสู่ระบบ${MP_CLOUD ? '' : ' claude.ai'} ก่อน"`}>${ME.id && checkedBy(d).some(c => c.id === ME.id) ? 'ยกเลิกการเช็คของฉัน' : '✓ ฉันเช็คแล้ว'}</button></div>
     </div>
   </div>
   <div class="modal-f">${ED.id ? '<button class="btn danger" data-act="inv-del">ลบบิล</button>' : '<span></span>'}<div class="r"><button class="btn" data-act="close">ยกเลิก</button><button class="btn primary" data-act="inv-save">บันทึก</button></div></div>`;
@@ -2265,7 +2514,7 @@ async function openSlip(invId, file) {
       const lim = await sample.limits().catch(() => null);
       if (!lim || !lim.images) throw { code: 'images_unavailable' };
       SLIP.data = normSlip(await sample.json(SLIP_PROMPT, { images: [file], modelTier: 'default' }));
-    } catch (e) { why = ({ not_granted: 'ไม่ได้อนุญาตให้ Claude อ่านรูป', images_unavailable: 'หน้านี้ส่งรูปให้ Claude อ่านไม่ได้', image_rejected: 'รูปนี้อ่านไม่ได้ ลองไฟล์อื่น', rate_limited: 'ใช้งานถี่เกินไป ลองใหม่สักครู่', invalid_json: 'อ่านสลิปไม่ออก', refused: 'อ่านสลิปไม่ได้' })[e && e.code] || 'อ่านสลิปไม่สำเร็จ'; }
+    } catch (e) { why = ({ not_granted: MP_CLOUD ? 'บัญชีนี้ใช้การอ่านสลิปไม่ได้ (ต้องเป็นผู้แก้ไข) หรือต้องเข้าสู่ระบบใหม่' : 'ไม่ได้อนุญาตให้ Claude อ่านรูป', unavailable: 'ระบบอ่านสลิปไม่ตอบ ลองใหม่สักครู่', images_unavailable: MP_CLOUD ? 'ยังไม่ได้ตั้งค่าการอ่านสลิป (ANTHROPIC_API_KEY ใน Vercel)' : 'หน้านี้ส่งรูปให้ Claude อ่านไม่ได้', image_rejected: 'รูปนี้อ่านไม่ได้ ลองไฟล์อื่น', rate_limited: 'ใช้งานถี่เกินไป ลองใหม่สักครู่', invalid_json: 'อ่านสลิปไม่ออก', refused: 'อ่านสลิปไม่ได้' })[e && e.code] || 'อ่านสลิปไม่สำเร็จ'; }
   } else why = 'อ่านสลิปอัตโนมัติไม่ได้ในหน้านี้';
   if (!SLIP || SLIP.file !== file) return; // closed or replaced meanwhile
   if (!SLIP.data) { SLIP.state = 'manual'; SLIP.note = why + ' · กรอกยอดจากสลิปเอง'; SLIP.data = normSlip({ amount: invDue(inv), date: todayISO() }); SLIP.guess = true; return renderSlip(); }
@@ -2359,7 +2608,17 @@ function renderSlip() {
   on('slip-save', async () => { read(); const vv = slipVerdict(); if (!(vv.amt > 0)) return; SLIP.state = 'saving'; const acc = SLIP.acc; renderSlip(); await saveSlip([{ inv: vv.inv, amount: vv.amt }], acc, vv.equal ? 'บันทึกจากสลิป' : 'บันทึกจากสลิป (ยอดไม่ตรงกับใบแจ้งหนี้)'); });
   on('slip-family', async () => { read(); const vv = slipVerdict(); if (!vv.family) return; SLIP.state = 'saving'; const acc = SLIP.acc; renderSlip(); await saveSlip(vv.family.map(i => ({ inv: i, amount: invDue(i) })), acc, 'บันทึกจากสลิป'); });
 }
-function viewSlip(id) { openModal(`${modalHead('สลิปโอนเงิน')}<div class="modal-b"><a href="${esc(slipSrc(id))}" target="_blank" rel="noopener" class="slip-img big"><img src="${esc(slipSrc(id))}" alt="สลิป" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'empty',textContent:'เปิดรูปสลิปนี้ไม่ได้'}))"></a></div><div class="modal-f"><span></span><div class="r"><button class="btn" data-act="close">ปิด</button></div></div>`, 'narrow'); }
+function viewSlip(id) {
+  openModal(`${modalHead('สลิปโอนเงิน')}<div class="modal-b"><div id="slip-big"><div class="empty">กำลังเปิดรูป…</div></div></div><div class="modal-f"><span></span><div class="r"><button class="btn" data-act="close">ปิด</button></div></div>`, 'narrow');
+  const fail = () => { const b = $('#slip-big'); if (b) b.innerHTML = '<div class="empty">เปิดรูปสลิปนี้ไม่ได้</div>'; };
+  slipUrl(id).then(u => {
+    const b = $('#slip-big'); if (!b) return;
+    b.innerHTML = `<a href="${esc(u)}" target="_blank" rel="noopener" class="slip-img big"><img src="${esc(u)}" alt="สลิป"></a>`;
+    b.querySelector('img').onerror = fail;
+  }, fail);
+}
+// claude.ai serves an asset at /_blob/<id>; the website keeps slip images in Firestore and hands back a blob: URL
+async function slipUrl(id) { const a = await capAssets(); return a && a.url ? a.url(id) : slipSrc(id); }
 
 /* ================= class planner: monthly hours summary (CSV or Excel) =================
    One row per student × subject × month. Only the hour columns are used; prices and payments
@@ -3084,7 +3343,7 @@ const MIG = { started: false, results: [], error: '' };
 // November bills paid in full). Both have run; their code was removed afterwards.
 const MIGRATIONS = [];
 async function runMigrations() {
-  if (MIG.started || S.mode !== 'db' || !DB || !ME.ready || ME.id !== OWNER_ID) return;
+  if (MIG.started || S.mode !== 'db' || !DB || !ME.ready || !isOwnerAccount()) return;
   MIG.started = true;
   try {
     const ref = DB.doc('settings/migrations'), snap = await ref.get(), done = { ...((snap.exists && snap.data().done) || {}) };
@@ -3099,6 +3358,189 @@ async function runMigrations() {
   scheduleRender();
 }
 const migBanner = () => MIG.results.length || MIG.error ? `<div class="banner"><b>${MIG.error ? 'ทำรายการที่ขอไว้ไม่สำเร็จ: ' + esc(MIG.error) : 'ทำรายการที่ขอไว้แล้ว'}</b>${MIG.results.length ? `<ul class="notes small">${MIG.results.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}<button class="btn ghost sm" data-act="mig-close">ปิด</button></div>` : '';
+
+/* ================= moving to the website, and who may open it =================
+   claude.ai build: ข้อมูลหลัก › ย้ายไปเว็บไซต์ downloads every document as stored, the names behind the account ids
+                    in the data, and the slip images, as one .json file.
+   website build:   ข้อมูลหลัก › นำเข้าจาก claude.ai (owner) writes that file into Firestore, keeping every id;
+                    ข้อมูลหลัก › ผู้ใช้งาน (owner) adds and removes the Google accounts that may open the app. */
+const MV = { busy: '', progress: '', result: null, error: '', file: null, fileName: '', access: null, accessErr: '', email: '', role: 'editor' };
+const MV_LABEL = { settings: 'ตั้งค่า (ข้อมูลโรงเรียน ราคา การจับคู่)', teachers: 'ครู', accounts: 'บัญชีรับเงิน', students: 'นักเรียน', courses: 'วิชาของนักเรียน', invoices: 'บิล', usage: 'ตารางเรียน (เดือน)', people: 'ชื่อผู้ใช้ (ผู้เช็ค/ผู้แก้)', slips: 'รูปสลิป' };
+function isOwnerAccount() { return MP_CLOUD ? MP_CLOUD.role === 'owner' : ME.id === OWNER_ID; }
+function moveTabs() {
+  if (!MP_CLOUD) return S.mode === 'db' ? [['move', 'ย้ายไปเว็บไซต์']] : [];
+  return MP_CLOUD.role === 'owner' ? [['users', 'ผู้ใช้งาน'], ['move', 'นำเข้าจาก claude.ai']] : [];
+}
+function acctHTML() {
+  if (!MP_CLOUD || !MP_CLOUD.email) return '';
+  return `<div class="acct-mail" title="${esc(MP_CLOUD.email)}">${esc(MP_CLOUD.email)}</div><div>${esc(MP_CLOUD.ROLE_NAME[MP_CLOUD.role] || '')} · <button type="button" class="linkbtn" data-act="mv-signout">ออกจากระบบ</button></div>`;
+}
+const mvStatus = () => `${MV.busy ? `<div class="banner info">${esc(MV.busy)}${MV.progress ? ' ' + esc(MV.progress) : ''}</div>` : ''}${MV.error ? `<div class="banner" role="alert">${esc(MV.error)}</div>` : ''}`;
+
+// any image -> JPEG data URL, longest side <= maxSide, at most maxBytes (slip images: Firestore keeps 1 MB per document)
+async function shrinkImage(file, maxSide, maxBytes) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(Object.assign(new Error('image'), { code: 'image_rejected' })); i.src = url; });
+    let side = maxSide, q = 0.85, out = '';
+    for (let k = 0; k < 8; k++) {
+      const sc = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), w = Math.max(1, Math.round(img.naturalWidth * sc)), h = Math.max(1, Math.round(img.naturalHeight * sc));
+      const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+      out = c.toDataURL('image/jpeg', q);
+      if (out.length * 0.75 <= maxBytes) return out;
+      if (q > 0.6) q -= 0.15; else side = Math.round(side * 0.75);
+    }
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/* ---------- claude.ai: download everything ---------- */
+async function exportAll() {
+  if (!DB || S.mode !== 'db') return toast('เปิดแอปจากลิงก์ claude.ai ที่ต่อฐานข้อมูลแล้วก่อน');
+  MV.error = ''; MV.result = null; MV.busy = 'กำลังรวบรวมข้อมูล…'; MV.progress = ''; render();
+  try {
+    const out = { format: 'mp-billing-backup', version: 1, exportedAt: new Date().toISOString(), exportedBy: ME.id || null, from: 'claude.ai', docs: {}, people: {}, slips: {}, counts: {} };
+    for (const c of COLLS) {
+      // the live listener holds the whole collection; a one-off read is only the fallback
+      const snap = RAW[c] || await DB.collection(c).get();
+      out.docs[c] = {}; for (const d of snap.docs) out.docs[c][d.id] = JSON.parse(JSON.stringify(d.data()));
+      if (Object.keys(out.docs[c]).length !== S[c].length) throw new Error(`จำนวน${MV_LABEL[c]}ไม่ตรงกับที่แสดงในแอป ลองเปิดหน้าใหม่แล้วดาวน์โหลดอีกครั้ง`);
+    }
+    const set = await DB.collection('settings').get();
+    out.docs.settings = {}; for (const d of set.docs) out.docs.settings[d.id] = JSON.parse(JSON.stringify(d.data()));
+    if (!out.docs.settings.main) throw new Error('ไม่พบข้อมูลตั้งค่าหลัก (settings/main) ลองอีกครั้ง');
+
+    // names behind the account ids in the data (who checked, who edited, who recorded a payment)
+    const ids = new Set(ME.id ? [ME.id] : []);
+    const addId = x => { if (typeof x === 'string' && x) ids.add(x); };
+    for (const c of COLLS) for (const d of Object.values(out.docs[c])) { addId(d.editedBy); (d.checkedBy || []).forEach(x => addId(x && x.id)); (d.payments || []).forEach(p => addId(p && p.by)); }
+    for (const d of Object.values(out.docs.settings)) { addId(d.editedBy); (d.items || []).forEach(x => addId(x && x.by)); Object.values(d.done || {}).forEach(x => addId(x && x.by)); }
+    const list = [...ids];
+    for (let i = 0; i < list.length; i += 50) {
+      const ps = USER ? await USER.profiles(list.slice(i, i + 50)).catch(() => ({})) : {};
+      for (const [id, p] of Object.entries(ps || {})) out.people[id] = { name: (p && p.name) || '', avatarUrl: (p && p.avatarUrl) || '' };
+    }
+    for (const id of list) if (!out.people[id] && PEOPLE[id]) out.people[id] = { name: PEOPLE[id].name || '', avatarUrl: PEOPLE[id].avatarUrl || '' };
+
+    // slip images
+    const slipIds = [...new Set(Object.values(out.docs.invoices).flatMap(i => (i.payments || []).map(p => p && p.slipId).filter(Boolean)))];
+    const missing = [];
+    for (let k = 0; k < slipIds.length; k++) {
+      MV.progress = `รูปสลิป ${k + 1}/${slipIds.length}`; render();
+      try {
+        const r = await fetch(slipSrc(slipIds[k])); if (!r.ok) throw new Error(r.status);
+        out.slips[slipIds[k]] = { data: await shrinkImage(await r.blob(), 1568, 650000), type: 'image/jpeg' };
+      } catch (e) { missing.push(slipIds[k]); }
+    }
+    for (const c of [...COLLS, 'settings']) out.counts[c] = Object.keys(out.docs[c]).length;
+    out.counts.people = Object.keys(out.people).length; out.counts.slips = Object.keys(out.slips).length;
+    const name = `MP-backup-${todayISO()}.json`;
+    if (await saveFile(name, new Blob([JSON.stringify(out)], { type: 'application/json' })) === false) throw new Error('ดาวน์โหลดไม่ได้ในหน้าจอนี้ ลองเปิดแอปจากลิงก์ claude.ai ในเบราว์เซอร์');
+    MV.result = { kind: 'export', name, counts: out.counts, missing };
+  } catch (e) { MV.error = 'ดาวน์โหลดไม่สำเร็จ: ' + (e.message || e); }
+  MV.busy = ''; MV.progress = ''; render();
+}
+
+/* ---------- website: bring the file in ---------- */
+async function pickBackup(file) {
+  MV.error = ''; MV.result = null; MV.file = null; MV.fileName = file.name;
+  try {
+    const b = JSON.parse(await file.text());
+    if (!b || b.format !== 'mp-billing-backup' || !b.docs) throw new Error('bad');
+    MV.file = b;
+  } catch (e) { MV.error = `ไฟล์ ${file.name} ไม่ใช่ไฟล์จาก "ดาวน์โหลดข้อมูลทั้งหมด" ของแอปเดิม`; }
+  render();
+}
+async function runImport() {
+  const b = MV.file; if (!b || MV.busy) return;
+  MV.error = ''; MV.result = null; MV.busy = 'กำลังนำเข้า…'; MV.progress = ''; render();
+  try {
+    const r = await MP_CLOUD.importBackup(b, (n, t) => { MV.progress = `${n}/${t}`; const el = $('#mv-progress'); if (el) el.textContent = MV.progress; });
+    MV.result = { kind: 'import', ...r, invoices: Object.keys(b.docs.invoices || {}).length };
+    if (!r.bad.length) toast(`นำเข้าแล้ว ${r.written} รายการ`);
+  } catch (e) { MV.error = 'นำเข้าไม่สำเร็จ: ' + (e.code === 'permission_denied' ? 'บัญชีนี้ไม่ใช่เจ้าของ' : e.message || e); }
+  MV.busy = ''; MV.progress = ''; render();
+}
+
+/* ---------- pages ---------- */
+MASTER.move = function () {
+  if (!MP_CLOUD) {
+    const r = MV.result && MV.result.kind === 'export' ? MV.result : null;
+    return `<div class="card card-b mv">
+      <h2>ย้ายข้อมูลไปแอปบนเว็บไซต์</h2>
+      <p>ดาวน์โหลดข้อมูลทั้งหมดเป็นไฟล์เดียว: นักเรียน ครู วิชา บิล การชำระเงิน ตารางเรียน ราคา ชื่อผู้เช็ค/ผู้แก้ และรูปสลิป แล้วนำไฟล์ไปที่ ข้อมูลหลัก › นำเข้าจาก claude.ai ในแอปบนเว็บไซต์ (บัญชีเจ้าของ)</p>
+      <div class="banner">ไฟล์นี้มีข้อมูลนักเรียนและการเงินทั้งหมด เก็บไว้ในเครื่อง อย่าส่งต่อหรืออัปโหลดขึ้น GitHub</div>
+      <div><button class="btn primary" data-act="mv-export" ${MV.busy ? 'disabled' : ''}>ดาวน์โหลดข้อมูลทั้งหมด (.json)</button></div>
+      ${mvStatus()}
+      ${r ? `<div class="banner info">ดาวน์โหลด ${esc(r.name)} แล้ว: ${Object.entries(r.counts).map(([k, n]) => `${esc(MV_LABEL[k] || k)} ${n}`).join(' · ')}${r.missing.length ? `<br>เปิดรูปสลิปไม่ได้ ${r.missing.length} รูป (บิลยังมีรายการชำระครบ แต่จะไม่มีรูป)` : ''}</div>` : ''}
+    </div>`;
+  }
+  const b = MV.file, r = MV.result && MV.result.kind === 'import' ? MV.result : null;
+  const fileN = c => c === 'people' ? Object.keys(b.people || {}).length : c === 'slips' ? Object.keys(b.slips || {}).length : Object.keys(b.docs[c] || {}).length;
+  const nowN = c => COLLS.includes(c) ? S[c].length : '–';
+  const total = b ? Object.keys(MV_LABEL).reduce((t, c) => t + fileN(c), 0) : 0;
+  return `<div class="card card-b mv">
+    <h2>นำเข้าข้อมูลจากแอปเดิมบน claude.ai</h2>
+    <ol class="mv-steps"><li>เปิดแอปเดิมบน claude.ai › ข้อมูลหลัก › ย้ายไปเว็บไซต์ › กด "ดาวน์โหลดข้อมูลทั้งหมด"</li><li>เลือกไฟล์ที่ได้ ตรวจจำนวน แล้วกด "นำเข้า"</li><li>หลังย้ายแล้ว ใช้แอปนี้ที่เดียว (ถ้าแก้ในแอปเดิมอีก ต้องดาวน์โหลดและนำเข้าใหม่)</li></ol>
+    <div><label class="btn">เลือกไฟล์ (.json)<input type="file" id="mv-file" accept=".json,application/json" hidden></label> ${MV.fileName ? `<span class="muted">${esc(MV.fileName)}</span>` : ''}</div>
+    ${b ? `<div class="muted small">ดาวน์โหลดจาก claude.ai เมื่อ ${esc(whenText(b.exportedAt))}</div>
+      <table class="t"><thead><tr><th>ข้อมูล</th><th class="n">ในไฟล์</th><th class="n">ในระบบตอนนี้</th></tr></thead><tbody>
+      ${Object.keys(MV_LABEL).map(c => `<tr><td>${esc(MV_LABEL[c])}</td><td class="n">${fileN(c)}</td><td class="n">${nowN(c)}</td></tr>`).join('')}</tbody></table>
+      ${S.invoices.length ? `<div class="banner">ระบบนี้มีบิลอยู่แล้ว ${S.invoices.length} ใบ: เอกสารที่ id ตรงกับในไฟล์จะถูกแทนด้วยค่าในไฟล์ (ที่แก้ในระบบนี้หลังจากนั้นจะหายไป) ส่วนที่มีเฉพาะในระบบนี้ยังอยู่</div>` : ''}
+      <div><button class="btn primary" data-act="mv-import" ${MV.busy ? 'disabled' : ''}>นำเข้า ${total} รายการ</button></div>` : ''}
+    ${MV.busy ? `<div class="banner info">${esc(MV.busy)} <span id="mv-progress">${esc(MV.progress)}</span></div>` : ''}${MV.error ? `<div class="banner" role="alert">${esc(MV.error)}</div>` : ''}
+    ${r ? `<div class="banner ${r.bad.length ? '' : 'info'}">นำเข้าแล้ว ${r.written}/${r.total} รายการ · บิลในระบบตอนนี้ ${S.invoices.length} ใบ (ในไฟล์ ${r.invoices})${r.bad.length ? `<br>ไม่สำเร็จ ${r.bad.length} รายการ: ${r.bad.slice(0, 8).map(esc).join(' · ')}${r.bad.length > 8 ? ' …' : ''} กด "นำเข้า" อีกครั้งได้` : ''}</div>` : ''}
+  </div>`;
+};
+MASTER.users = function () {
+  const list = MV.access, roleSel = (v, attrs) => `<select class="input" style="width:auto" ${attrs}>${['editor', 'viewer'].map(k => `<option value="${k}" ${v === k ? 'selected' : ''}>${MP_CLOUD.ROLE_NAME[k]}</option>`).join('')}</select>`;
+  return `<div class="card"><div class="card-h"><h2>ผู้ใช้งาน</h2></div><div class="card-b mv">
+    <p class="muted" style="margin:0">เปิดแอปได้เฉพาะบัญชี Google ในรายการนี้ · แก้ไขได้ = ออกบิล รับเงิน แก้ข้อมูล · ดูอย่างเดียว = เปิดดูและดาวน์โหลดเอกสาร</p>
+    <div class="toolbar" id="acc-form"><input class="input" id="acc-email" type="email" placeholder="อีเมล Gmail" value="${esc(MV.email)}" aria-label="อีเมล" style="max-width:280px">${roleSel(MV.role, 'id="acc-role" aria-label="สิทธิ์"')}<button class="btn primary" data-act="acc-add">เพิ่ม</button></div>
+    ${MV.accessErr ? `<div class="banner" role="alert">${esc(MV.accessErr)}</div>` : ''}
+    ${list ? `<div class="tbl-wrap"><table class="t"><thead><tr><th>อีเมล</th><th>สิทธิ์</th><th>เพิ่มโดย</th><th></th></tr></thead><tbody>
+      ${list.map(a => `<tr data-email="${esc(a.email)}"><td><b>${esc(a.email)}</b>${a.email === MP_CLOUD.email ? ' <span class="muted small">(คุณ)</span>' : ''}</td>
+        <td>${a.role === 'owner' ? MP_CLOUD.ROLE_NAME.owner : roleSel(a.role, `data-acc-role aria-label="สิทธิ์ของ ${esc(a.email)}"`)}</td>
+        <td class="muted small">${esc(a.addedBy || '')}${a.addedAt ? ' · ' + esc(whenText(a.addedAt)) : ''}</td>
+        <td class="n">${a.role === 'owner' ? '' : `<button class="btn ghost sm" data-act="acc-del" data-v="${esc(a.email)}">ลบ</button>`}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="muted">กำลังโหลด…</div>'}
+    <p class="muted small" style="margin:0">เปลี่ยนหรือเพิ่มเจ้าของได้ที่ Firebase console › Firestore Database › access เท่านั้น</p>
+  </div></div>`;
+};
+{
+  const base = AFTER.master;
+  AFTER.master = () => {
+    base();
+    const f = $('#mv-file'); if (f) f.addEventListener('change', e => { const x = e.target.files[0]; e.target.value = ''; if (x) pickBackup(x); });
+    const form = $('#acc-form'); if (form) form.addEventListener('input', () => { MV.email = $('#acc-email').value; MV.role = $('#acc-role').value; });
+    $$('[data-acc-role]').forEach(sel => sel.addEventListener('change', async () => {
+      const email = sel.closest('tr').dataset.email;
+      try { await MP_CLOUD.setAccess(email, sel.value); toast(`${email}: ${MP_CLOUD.ROLE_NAME[sel.value]}`); } catch (e) { toast('เปลี่ยนสิทธิ์ไม่สำเร็จ: ' + writeErrorText(e)); render(); }
+    }));
+  };
+}
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act, v = el.dataset.v;
+  if (act === 'mv-export') exportAll();
+  else if (act === 'mv-import') runImport();
+  else if (act === 'mv-signout') MP_CLOUD && MP_CLOUD.signOut();
+  else if (act === 'acc-add') {
+    const email = String(MV.email || '').trim().toLowerCase(), role = MV.role;
+    if (!/^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/.test(email)) return toast('ใส่อีเมลให้ถูกต้อง');
+    if ((MV.access || []).some(a => a.email === email)) return toast('อีเมลนี้อยู่ในรายการแล้ว เปลี่ยนสิทธิ์ได้ในตาราง');
+    el.disabled = true;
+    try { await MP_CLOUD.setAccess(email, role); MV.email = ''; toast(`เพิ่ม ${email} แล้ว`); render(); }
+    catch (err) { el.disabled = false; toast('เพิ่มไม่สำเร็จ: ' + writeErrorText(err)); }
+  } else if (act === 'acc-del') {
+    confirmBox(`เอา ${esc(v)} ออกจากผู้ใช้งาน? บัญชีนี้จะเปิดแอปไม่ได้อีก`, 'เอาออก', async () => { try { await MP_CLOUD.removeAccess(v); closeModal(); toast(`เอา ${v} ออกแล้ว`); } catch (err) { toast('เอาออกไม่สำเร็จ: ' + writeErrorText(err)); throw err; } });
+  }
+});
+if (MP_CLOUD) MP_CLOUD.ready.then(() => {
+  if (MP_CLOUD.role === 'viewer') S.canWrite = false;
+  if (MP_CLOUD.role === 'owner') MP_CLOUD.watchAccess((list, err) => { MV.access = list || MV.access; MV.accessErr = err ? 'โหลดรายชื่อผู้ใช้งานไม่สำเร็จ: ' + writeErrorText(err) : ''; if (route() === 'master') scheduleRender(); });
+  scheduleRender();
+});
 
 shell(); render(); connect(); connectUser();
 

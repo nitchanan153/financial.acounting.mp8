@@ -99,6 +99,7 @@ const CLASS_STATUS = {
 
 /* ================= data layer ================= */
 let DB = null;
+const RAW = {}; // the last snapshot of each collection, as stored (move.js exports it)
 // every saved document records who saved it and when, so a change nobody expected can be traced (shown as "แก้ล่าสุดโดย")
 const STAMPED = new Set(['invoices', 'students', 'courses', 'teachers', 'accounts']);
 // what was typed on a page form (pricing, school details) and not saved yet: kept in memory, so redrawing the page
@@ -140,6 +141,7 @@ const WRITE_DENIED = ['invalid_argument', 'permission_denied', 'unauthenticated'
 function writeErrorText(e) {
   const c = e && e.code;
   if (!DB) return 'หน้านี้ไม่ได้เชื่อมฐานข้อมูล (ยังไม่ได้เข้าสู่ระบบ claude.ai หรือเปิดจากไฟล์ที่ดาวน์โหลดไว้) เปิดแอปจากลิงก์ claude.ai แล้วเข้าสู่ระบบด้วยบัญชีเจ้าของ';
+  if (WRITE_DENIED.includes(c) && MP_CLOUD) return 'บัญชีนี้มีสิทธิ์ดูอย่างเดียว ให้เจ้าของเปลี่ยนเป็น "แก้ไขได้" ที่ ข้อมูลหลัก › ผู้ใช้งาน';
   if (WRITE_DENIED.includes(c)) return 'บัญชีที่เปิดอยู่มีสิทธิ์ดูอย่างเดียว (เช่น เปิดจากลิงก์สาธารณะด้วยบัญชีอื่น) เปิดด้วยบัญชีเจ้าของแอป หรือให้เจ้าของแชร์สิทธิ์แก้ไขให้บัญชีนี้';
   if (c === 'quota_exceeded') return 'พื้นที่ฐานข้อมูลเต็ม ลบข้อมูลเดือนเก่าที่ไม่ใช้ก่อน';
   if (c === 'resource_exhausted') return 'บันทึกถี่เกินไป รอสักครู่';
@@ -173,7 +175,7 @@ async function connect() {
   db.doc('settings/importIssues').onSnapshot(snap => { S.importIssues = snap.exists ? snap.data() : null; scheduleRender(); }, () => {});
   db.doc('settings/plannerMap').onSnapshot(snap => { S.plannerMap = snap.exists ? JSON.parse(JSON.stringify(snap.data())) : null; }, () => {});
   db.doc('settings/pricingHistory').onSnapshot(snap => { S.pricingHistory = snap.exists ? JSON.parse(JSON.stringify(snap.data().items || [])) : []; scheduleRender(); }, () => {});
-  for (const c of COLLS) db.collection(c).onSnapshot(snap => { S[c] = snap.docs.map(d => { const o = { ...JSON.parse(JSON.stringify(d.data())), id: d.id }; return NORM[c] ? NORM[c](o) : o; }); invalidate(); if (!snap.metadata.fromCache) done(c); else scheduleRender(); }, onErr());
+  for (const c of COLLS) db.collection(c).onSnapshot(snap => { RAW[c] = snap; S[c] = snap.docs.map(d => { const o = { ...JSON.parse(JSON.stringify(d.data())), id: d.id }; return NORM[c] ? NORM[c](o) : o; }); invalidate(); if (!snap.metadata.fromCache) done(c); else scheduleRender(); }, onErr());
 }
 
 /* ================= domain ================= */
@@ -309,7 +311,7 @@ function wantPeople(ids) { // called while drawing: resolve names in the backgro
 }
 const personName = id => (PEOPLE[id] && PEOPLE[id].name) || (id && id === ME.id ? (ME.name || 'ฉัน') : 'ผู้ใช้');
 async function toggleCheck(invId) {
-  if (!ME.id) return toast('ต้องเข้าสู่ระบบ claude.ai ก่อน จึงจะเช็คและบันทึกชื่อได้');
+  if (!ME.id) return toast(`ต้องเข้าสู่ระบบ${MP_CLOUD ? '' : ' claude.ai'} ก่อน จึงจะเช็คและบันทึกชื่อได้`);
   const inv = S.invoices.find(i => i.id === invId); if (!inv) return;
   const d = JSON.parse(JSON.stringify(inv)), before = checkedBy(d), had = before.some(c => c.id === ME.id);
   d.checkedBy = had ? before.filter(c => c.id !== ME.id) : before.concat([{ id: ME.id, at: new Date().toISOString() }]);

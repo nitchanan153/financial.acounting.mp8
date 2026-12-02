@@ -721,7 +721,7 @@ const MIG = { started: false, results: [], error: '' };
 // November bills paid in full). Both have run; their code was removed afterwards.
 const MIGRATIONS = [];
 async function runMigrations() {
-  if (MIG.started || S.mode !== 'db' || !DB || !ME.ready || ME.id !== OWNER_ID) return;
+  if (MIG.started || S.mode !== 'db' || !DB || !ME.ready || !isOwnerAccount()) return;
   MIG.started = true;
   try {
     const ref = DB.doc('settings/migrations'), snap = await ref.get(), done = { ...((snap.exists && snap.data().done) || {}) };
@@ -736,5 +736,3 @@ async function runMigrations() {
   scheduleRender();
 }
 const migBanner = () => MIG.results.length || MIG.error ? `<div class="banner"><b>${MIG.error ? 'ทำรายการที่ขอไว้ไม่สำเร็จ: ' + esc(MIG.error) : 'ทำรายการที่ขอไว้แล้ว'}</b>${MIG.results.length ? `<ul class="notes small">${MIG.results.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}<button class="btn ghost sm" data-act="mig-close">ปิด</button></div>` : '';
-
-shell(); render(); connect(); connectUser();

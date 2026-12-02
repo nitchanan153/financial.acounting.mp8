@@ -1,14 +1,21 @@
 # real data never goes into this public repository
+MP-backup-*.json
 *.csv
 *.tsv
 *.xlsx
 *.xls
 *.numbers
-*.json
 data/
 backup/
+# every other .json is a data file unless listed here
+*.json
+!package.json
+!package-lock.json
+!vercel.json
+!firebase-config.json
 
 # local tooling
 node_modules/
 __pycache__/
+.vercel/
 .DS_Store
