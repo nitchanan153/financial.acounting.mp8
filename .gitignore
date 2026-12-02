@@ -1,0 +1,14 @@
+# real data never goes into this public repository
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.numbers
+*.json
+data/
+backup/
+
+# local tooling
+node_modules/
+__pycache__/
+.DS_Store

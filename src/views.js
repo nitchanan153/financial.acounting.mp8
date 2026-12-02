@@ -1,0 +1,438 @@
+/* ================= icons ================= */
+const I = {
+  upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>',
+  clip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>',
+  dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V10M10 19V5M16 19v-6M22 19H2"/></svg>',
+  bill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h9l5 5v15l-3-2-3 2-3-2-3 2-2-2V2z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>',
+  cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2"/></svg>',
+  cash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9v.01M18 15v.01"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></svg>',
+};
+
+/* ================= shell ================= */
+function shell() {
+  document.body.insertAdjacentHTML('afterbegin', `
+  <div class="app">
+    <aside class="side">
+      <div class="brand"><div class="brand-mark" id="brand-mark">M</div><div><b id="brand-name">Morpheus Academy</b><span>ระบบรายรับค่าเรียน</span></div></div>
+      <nav class="nav" aria-label="เมนูหลัก">
+        <a href="#dashboard" data-r="dashboard">${I.dash}ภาพรวมรายรับ</a>
+        <a href="#invoices" data-r="invoices">${I.bill}บิลรายเดือน<span class="count" id="cnt-inv" hidden></span></a>
+        <a href="#classes" data-r="classes">${I.cal}คลาส &amp; เครดิต<span class="count" id="cnt-cls" hidden></span></a>
+        <a href="#payments" data-r="payments">${I.cash}รับเงิน</a>
+        <a href="#master" data-r="master">${I.gear}ข้อมูลหลัก</a>
+      </nav>
+      <div class="side-foot"><div id="conn"></div><div id="stamp"></div></div>
+    </aside>
+    <main id="main"></main>
+  </div>
+  <div id="modal-root"></div><div class="tip" id="tip"></div><div id="render-stage" aria-hidden="true"></div>`);
+}
+function staleClasses() {
+  const t = todayISO(), out = [];
+  for (const inv of S.invoices) for (const sec of inv.sections || []) for (const c of sec.classes || []) if (c.status === 'scheduled' && c.date < t) out.push({ inv, sec, c });
+  return out;
+}
+function render() {
+  invalidate();
+  syncDraftRates();
+  runMigrations();
+  const r = route();
+  $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
+  const pend = S.invoices.filter(i => ['sent', 'overdue', 'partial', 'draft'].includes(payState(i))).length;
+  const c1 = $('#cnt-inv'); c1.hidden = !pend; c1.textContent = pend;
+  const st = staleClasses().length; const c2 = $('#cnt-cls'); c2.hidden = !st; c2.textContent = st;
+  $('#brand-name').textContent = S.settings.schoolName || 'Morpheus Academy';
+  $('#brand-mark').textContent = (S.settings.schoolName || 'M').trim().charAt(0).toUpperCase();
+  const conn = { connecting: ['', 'กำลังเชื่อมต่อ…'], db: ['ok', 'บันทึกออนไลน์อัตโนมัติ'], slow: ['warn', 'เชื่อมต่อช้า'], local: ['warn', 'โหมดทดลอง (ไม่บันทึก)'], error: ['bad', 'เชื่อมต่อไม่สำเร็จ'] }[S.mode];
+  $('#conn').innerHTML = `<span class="dot ${conn[0]}"></span>${conn[1]}`;
+  $('#stamp').textContent = `${S.students.length} นักเรียน · ${S.courses.length} วิชา`;
+  const fk = focusKey(document.activeElement), ae = document.activeElement, sel = fk && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
+  $('#main').innerHTML = banners() + (VIEWS[r] || VIEWS.dashboard)();
+  AFTER[r] && AFTER[r]();
+  if (fk) { const el = $(fk); if (el && el !== document.activeElement) { el.focus(); try { if (sel) el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* number inputs have no caret */ } } }
+}
+// a CSS selector that finds the same field again after #main is redrawn
+function focusKey(el) {
+  if (!el || !el.closest || !el.closest('#main') || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return '';
+  if (el.id) return '#' + CSS.escape(el.id);
+  const tr = el.closest('tr[data-qid]'); if (tr && el.dataset.pq) return `tr[data-qid="${CSS.escape(tr.dataset.qid)}"] [data-pq="${el.dataset.pq}"]`;
+  return '';
+}
+function banners() {
+  const out = [];
+  if (S.mode === 'connecting') out.push('<div class="banner info">กำลังโหลดข้อมูล…</div>');
+  if (S.mode === 'slow') out.push('<div class="banner">ยังเชื่อมต่อฐานข้อมูลไม่ได้ ตัวเลขที่เห็นอาจยังไม่ล่าสุด ระบบจะลองต่อให้เอง</div>');
+  if (S.mode === 'error') out.push('<div class="banner">เชื่อมต่อฐานข้อมูลไม่สำเร็จ ลองเปิดหน้านี้ใหม่อีกครั้ง</div>');
+  if (S.mode === 'local') out.push('<div class="banner">โหมดทดลอง: หน้านี้ยังไม่ได้ต่อฐานข้อมูล ข้อมูลที่กรอกจะหายเมื่อปิดหน้า เปิดจากลิงก์ใน claude.ai (เข้าสู่ระบบ) เพื่อบันทึกถาวร</div>');
+  if (!S.canWrite) out.push('<div class="banner">บัญชีนี้ดูได้อย่างเดียว ขอสิทธิ์ Contributor หรือ Editor จากเจ้าของหน้าเพื่อแก้ไข</div>');
+  out.push(migBanner());
+  const nq = ['db', 'local'].includes(S.mode) ? noQualCourses() : [];
+  if (nq.length) out.push(`<div class="banner">มี ${nq.length} วิชาที่ยังไม่ได้เลือก Qualification จึงยังไม่มีราคาต่อชั่วโมง: ${nq.slice(0, 6).map(c => esc(`${studentById(c.studentId)?.name || c.studentId} ${c.subject}`)).join(', ')}${nq.length > 6 ? ' …' : ''} <a class="btn sm" href="#master" data-act="master-tab" data-v="students">เลือกที่หน้านักเรียน</a></div>`);
+  if (['db', 'local'].includes(S.mode) && !S.invoices.length && route() !== 'master')
+    out.push(`<div class="card card-b" style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><h2>ยังไม่มีข้อมูล</h2><div class="muted">นำเข้าไฟล์ Excel (ชีต Invoice MP ของแต่ละเดือน) หรือเพิ่มนักเรียนแล้วสร้างบิลเดือนแรก</div></div><div class="toolbar"><a class="btn" href="#master" data-act="goto-import">นำเข้า Excel</a></div></div>`);
+  return out.join('');
+}
+function monthChips(act, sel, months, extraAll) {
+  return `<div class="chips" role="group" aria-label="เลือกเดือน">${[...months].reverse().map(m => `<button class="chip ${sel === m ? 'on' : ''}" data-act="${act}" data-v="${m}">${esc(thMonthLong(m))}</button>`).join('')}${extraAll ? `<button class="chip ${sel === 'all' ? 'on' : ''}" data-act="${act}" data-v="all">ทั้งหมด</button>` : ''}</div>`;
+}
+function pickMonth(key, fallbackLatest = true) {
+  const ms = invMonths(); let sel = S.ui[key];
+  if (!sel || (sel !== 'all' && !ms.includes(sel) && sel !== nextBillingMonth())) sel = fallbackLatest && ms.length ? (ms.includes(todayISO().slice(0, 7)) ? todayISO().slice(0, 7) : ms[ms.length - 1]) : nextBillingMonth();
+  if (ms.length) S.ui[key] = sel; // remember only once data has loaded
+  return sel;
+}
+
+/* ================= charts ================= */
+function niceStep(v) { const p = 10 ** Math.floor(Math.log10(v || 1)); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; }
+function barPath(x, y, w, h, r = 4) { if (h <= 0) return ''; r = Math.min(r, h, w / 2); return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; }
+function monthBars(data) { // data: [{ym, a, b}] a=billed b=received
+  const W = 640, H = 240, pl = 52, pr = 8, pt = 14, pb = 26;
+  const vmax = Math.max(1, ...data.flatMap(d => [d.a, d.b])), step = niceStep(vmax / 4), max = step * Math.ceil(vmax / step);
+  const y = v => pt + (H - pt - pb) * (1 - v / max), band = (W - pl - pr) / Math.max(1, data.length), bw = Math.min(28, band * 0.3);
+  let g = '';
+  for (let v = 0; v <= max + 1e-6; v += step) g += `<line class="grid" x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}"/><text x="${pl - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`;
+  data.forEach((d, i) => {
+    const cx = pl + band * i + band / 2;
+    g += `<path d="${barPath(cx - bw - 1, y(d.a), bw, y(0) - y(d.a))}" fill="var(--s1)"/><path d="${barPath(cx + 1, y(d.b), bw, y(0) - y(d.b))}" fill="var(--s3)"/>`;
+    g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${esc(thMonth(d.ym))}</text>`;
+    const tip = `<b>${esc(thMonthLong(d.ym))}</b><div><span>เรียกเก็บ</span><span>${baht(d.a)}</span></div><div><span>รับแล้ว</span><span>${baht(d.b)}</span></div><div><span>ค้างรับ</span><span>${baht(d.a - d.b)}</span></div>`;
+    g += `<rect class="hit" x="${pl + band * i}" y="${pt}" width="${band}" height="${H - pt - pb}" data-tip="${esc(tip)}"/>`;
+  });
+  g += `<line class="base" x1="${pl}" x2="${W - pr}" y1="${y(0)}" y2="${y(0)}"/>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="ยอดเรียกเก็บและยอดรับรายเดือน">${g}</svg>`;
+}
+function bindTips() {
+  const tip = $('#tip');
+  $$('[data-tip]').forEach(el => {
+    el.addEventListener('mousemove', e => { tip.innerHTML = el.dataset.tip; tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; });
+    el.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+  });
+}
+
+/* ================= dashboard ================= */
+function viewDashboard() {
+  const months = invMonths(); const sel = pickMonth('month');
+  const inM = S.invoices.filter(i => i.month === sel && i.status !== 'draft');
+  const billed = sum(inM, invTotal), recv = sum(inM, invPaid), hrs = sum(inM, invHours);
+  const open = inM.filter(i => ['sent', 'overdue', 'partial'].includes(payState(i)));
+  const drafts = S.invoices.filter(i => i.month === sel && i.status === 'draft');
+  const unverified = inM.filter(i => (i.payments || []).length && !verified(i));
+  const nodate = inM.filter(i => (i.payments || []).some(p => !p.date));
+  const stale = staleClasses();
+  const series = uniq(months.concat([sel])).sort().slice(-8).map(ym => { const l = S.invoices.filter(i => i.month === ym && i.status !== 'draft'); return { ym, a: sum(l, invTotal), b: sum(l, invPaid) }; });
+  // teacher income + money location (allocated by section)
+  const byT = {}, mat = {}, accs = [];
+  for (const inv of inM) for (const sec of inv.sections || []) {
+    const sh = secShare(inv, sec);
+    const t = (byT[sec.teacherId] ||= { hours: 0, billed: 0, recv: 0, students: new Set() });
+    t.hours += +sec.plannedHours || 0; t.billed += sh.due; t.recv += sh.paidShare; t.students.add(inv.studentId);
+    const paid = invPaid(inv) || 1;
+    for (const p of inv.payments || []) { const a = p.toAccountId || '_none'; if (!accs.includes(a)) accs.push(a); (mat[a] ||= {}); mat[a][sec.teacherId] = (mat[a][sec.teacherId] || 0) + sh.paidShare * (+p.amount || 0) / paid; }
+  }
+  const tOrder = teachersSorted().map(t => t.id).filter(id => byT[id]);
+  const aOrder = S.accounts.map(a => a.id).filter(id => accs.includes(id)).concat(accs.filter(a => !accountById(a)));
+  // wallet balances
+  const bal = S.courses.map(c => ({ c, b: balanceNow(c.id) })).filter(x => Math.abs(x.b) > 0.5);
+  const credit = bal.filter(x => x.b > 0), debt = bal.filter(x => x.b < 0);
+  const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+  const follow = (label, n, amt, act, v) => `<tr><td>${act ? `<a href="#${act}" data-act="go-filter" data-r="${act}" data-v="${v || ''}">${label}</a>` : label}</td><td class="n">${n}</td><td class="n">${amt == null ? '' : baht(amt)}</td></tr>`;
+  return `
+  <div class="page-head"><div><h1>ภาพรวมรายรับ</h1><p>บิลค่าเรียนเดือน${esc(thMonthLong(sel))} (เก็บล่วงหน้าก่อนเรียน)</p></div>${monthChips('dash-month', sel, uniq(months.concat([nextBillingMonth()])).sort())}</div>
+  <div class="kpis">
+    <div class="card kpi hl"><div class="k">ยอดเรียกเก็บ</div><div class="v">${baht(billed)}</div><div class="s">${inM.length} บิล · ${fmt(hrs)} ชม. ที่จอง</div></div>
+    <div class="card kpi"><div class="k">รับชำระแล้ว</div><div class="v">${baht(recv)}</div><div class="s">${pct(recv, billed)}% ของยอดเรียกเก็บ</div></div>
+    <div class="card kpi"><div class="k">ค้างรับ</div><div class="v ${open.length ? 'neg' : ''}">${baht(billed - recv)}</div><div class="s">${open.length} บิลยังไม่ครบ</div></div>
+    <div class="card kpi"><div class="k">เครดิตคงเหลือของนักเรียน</div><div class="v">${baht(sum(credit, x => x.b))}</div><div class="s">${credit.length} วิชา · ค้างจ่าย ${baht(-sum(debt, x => x.b))}</div></div>
+  </div>
+  <div class="row c2">
+    <div class="card"><div class="card-h"><h2>เรียกเก็บ vs รับจริง รายเดือน</h2><div class="legend"><span><i style="background:var(--s1)"></i>เรียกเก็บ</span><span><i style="background:var(--s3)"></i>รับแล้ว</span></div></div><div class="card-b">${monthBars(series)}</div></div>
+    <div class="card"><div class="card-h"><h2>ต้องติดตาม</h2></div><div class="card-b tbl-wrap"><table class="t"><thead><tr><th>รายการ</th><th class="n">จำนวน</th><th class="n">ยอดเงิน</th></tr></thead><tbody>
+      ${follow('บิลยังไม่ชำระ / จ่ายไม่ครบ', open.length, sum(open, i => invTotal(i) - invPaid(i)), 'invoices', 'open')}
+      ${follow('บิลร่าง ยังไม่ส่ง', drafts.length, sum(drafts, invTotal), 'invoices', 'draft')}
+      ${follow('โอนแล้ว รอเช็คยอด', unverified.length, sum(unverified, invPaid), 'payments', 'unverified')}
+      ${follow('รับเงินแล้วแต่ไม่มีวันที่โอน', nodate.length, sum(nodate, invPaid), 'payments', 'nodate')}
+      ${follow('คลาสที่ผ่านไปแล้ว ยังไม่อัปเดตสถานะ', stale.length, null, 'classes', 'todo')}
+    </tbody></table></div></div>
+  </div>
+  <div class="row c2e">
+    <div class="card"><div class="card-h"><h2>รายรับแยกตามครู</h2><span class="muted small">${esc(thMonthLong(sel))}</span></div><div class="card-b tbl-wrap">
+      ${tOrder.length ? `<table class="t"><thead><tr><th>ครู</th><th class="n">นักเรียน</th><th class="n">ชม.จอง</th><th class="n">เรียกเก็บ</th><th class="n">รับแล้ว</th></tr></thead><tbody>
+      ${tOrder.map(id => `<tr><td class="who"><b>${esc(tName(id))}</b><span>${esc(teacherById(id)?.subject || '')}</span></td><td class="n">${byT[id].students.size}</td><td class="n">${fmt(byT[id].hours)}</td><td class="n">${fmt(byT[id].billed)}</td><td class="n"><b>${fmt(byT[id].recv)}</b></td></tr>`).join('')}
+      </tbody><tfoot><tr><td>รวม</td><td></td><td class="n">${fmt(sum(tOrder, id => byT[id].hours))}</td><td class="n">${fmt(sum(tOrder, id => byT[id].billed))}</td><td class="n">${fmt(sum(tOrder, id => byT[id].recv))}</td></tr></tfoot></table>` : '<div class="empty">ยังไม่มีบิลในเดือนนี้</div>'}</div></div>
+    <div class="card"><div class="card-h"><h2>เงินเข้าบัญชีไหน แยกตามครู</h2><span class="muted small">แทนช่อง Amount in … ในชีตเดิม</span></div><div class="card-b tbl-wrap">
+      ${aOrder.length ? `<table class="t"><thead><tr><th>บัญชี</th>${tOrder.map(t => `<th class="n">${esc(tName(t).replace(/^Kru\s*/, ''))}</th>`).join('')}<th class="n">รวม</th></tr></thead><tbody>
+      ${aOrder.map(a => `<tr><td>${a === '_none' ? '<span class="muted">ไม่ระบุ</span>' : esc(accShort(accountById(a)))}<div class="muted small">${esc(accountById(a)?.accountName || '')}</div></td>${tOrder.map(t => `<td class="n">${mat[a][t] ? fmt(mat[a][t]) : '<span class="muted">–</span>'}</td>`).join('')}<td class="n"><b>${fmt(sum(Object.values(mat[a])))}</b></td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">ยังไม่มีการรับเงินในเดือนนี้</div>'}</div></div>
+  </div>
+  <div class="card"><div class="card-h"><h2>เครดิตและยอดค้างรายวิชา</h2><span class="muted small">ยอดคงเหลือล่าสุด จะถูกหักหรือบวกในบิลเดือนถัดไปอัตโนมัติ</span></div><div class="card-b tbl-wrap">
+    ${bal.length ? `<table class="t"><thead><tr><th>นักเรียน</th><th>วิชา</th><th class="n">ชม.</th><th class="n">ยอดคงเหลือ</th></tr></thead><tbody>${bal.sort((a, b) => a.b - b.b).map(x => { const s = studentById(x.c.studentId); return `<tr><td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span></td><td>${esc(x.c.subject)} · ${esc(tName(x.c.teacherId))}</td><td class="n">${fmt(x.b / (courseRate(x.c) || 1))}</td><td class="n ${x.b < 0 ? 'neg' : ''}"><b>${x.b > 0 ? 'เครดิต ' : 'ค้าง '}${baht(Math.abs(x.b))}</b></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">ไม่มีเครดิตหรือยอดค้าง ทุกวิชาเรียนตามที่จองไว้</div>'}
+  </div></div>`;
+}
+
+/* ================= invoices (monthly bills) ================= */
+function invFiltered(month) {
+  const u = S.ui, q = u.invQ.trim().toLowerCase();
+  return S.invoices.filter(i => i.month === month).filter(i => {
+    const st = payState(i);
+    if (u.invStatus === 'open' && !['sent', 'overdue', 'partial'].includes(st)) return false;
+    if (!['all', 'open'].includes(u.invStatus) && st !== u.invStatus) return false;
+    if (q) { const s = studentById(i.studentId); if (!`${s?.name} ${s?.family} ${i.number} ${i.receiptNo || ''} ${s?.parentName}`.toLowerCase().includes(q)) return false; }
+    return true;
+  }).sort((a, b) => String(a.number).localeCompare(String(b.number)));
+}
+function viewInvoices() {
+  const sel = pickMonth('month');
+  const all = S.invoices.filter(i => i.month === sel);
+  const cnt = st => all.filter(i => st === 'all' ? true : st === 'open' ? ['sent', 'overdue', 'partial'].includes(payState(i)) : payState(i) === st).length;
+  const chip = (v, l) => `<button class="chip ${S.ui.invStatus === v ? 'on' : ''}" data-act="inv-status" data-v="${v}">${l}<b>${cnt(v)}</b></button>`;
+  const missing = S.courses.filter(c => c.active !== false && !all.some(i => (i.sections || []).some(s => s.courseId === c.id)));
+  const stale = staleDrafts(sel);
+  return `
+  <div class="page-head"><div><h1>บิลค่าเรียนรายเดือน</h1><p>ผู้ปกครองจ่ายค่าเรียนล่วงหน้าของเดือนถัดไป เครดิตจากคลาสที่ยกเลิกในเดือนก่อนจะถูกหักเป็นส่วนลดให้อัตโนมัติ</p></div>
+    <div class="toolbar"><button class="btn" data-act="batch-open" data-v="${sel}">${I.plus}สร้างบิลทั้งเดือน${missing.length ? ` (${missing.length} วิชาที่ยังไม่มีบิล)` : ''}</button><button class="btn primary" data-act="inv-new" data-v="${sel}">${I.plus}บิลใหม่</button></div></div>
+  ${monthChips('dash-month', sel, uniq(invMonths().concat([nextBillingMonth()])).sort())}
+  <div class="card card-b" style="display:flex;flex-direction:column;gap:10px">
+    <div class="chips">${chip('all', 'ทั้งหมด')}${chip('draft', 'ร่าง')}${chip('open', 'ยังไม่ครบ')}${chip('overdue', 'เกินกำหนด')}${chip('paid', 'ชำระแล้ว')}</div>
+    <label class="search">${I.search}<input class="input" id="inv-q" type="search" placeholder="ค้นหาชื่อ / เลขที่บิล" value="${esc(S.ui.invQ)}" aria-label="ค้นหา"></label>
+  </div>
+  ${stale.length ? `<div class="banner toolbar" style="justify-content:space-between"><span>ยอดยกมาในบิลร่าง <b>${stale.length}</b> ใบ ไม่ตรงกับยอดล่าสุด (ชั่วโมงหรือการชำระของเดือนก่อนเปลี่ยนไป เช่น หลังนำเข้าตารางเรียน)</span><button class="btn primary sm" data-act="carry-refresh-all" data-v="${sel}">อัปเดตยอดยกมาทั้งหมด</button></div>` : ''}
+  <div class="card"><div class="tbl-wrap" id="inv-table">${invTable(sel)}</div></div>`;
+}
+function invTable(month) {
+  const list = invFiltered(month);
+  if (!list.length) return `<div class="empty">ยังไม่มีบิลเดือน${esc(thMonthLong(month))} กด “สร้างบิลทั้งเดือน” เพื่อสร้างร่างให้ทุกวิชาที่เรียนอยู่</div>`;
+  return `<table class="t"><thead><tr><th>เลขที่</th><th>นักเรียน</th><th>วิชา · ชม.</th><th class="n">ค่าเรียน</th><th class="n">ยอดยกมา</th><th class="n">ยอดชำระ</th><th class="n">รับแล้ว</th><th>สถานะ</th><th>ตรวจ</th><th></th></tr></thead><tbody>
+  ${list.map(i => { const s = studentById(i.studentId), st = payState(i), carry = invCarry(i) - invExtras(i); return `<tr>
+    <td><b>${esc(i.number)}</b>${i.receiptNo ? `<div class="muted small">${esc(i.receiptNo)}</div>` : ''}</td>
+    <td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span>${slipLinks(i, st)}</td>
+    <td>${(i.sections || []).map(x => `<span class="tag">${esc(x.subject)} ${fmt(x.plannedHours)}ชม.</span>`).join('')}</td>
+    <td class="n">${fmt(invSub(i))}</td>
+    <td class="n">${Math.abs(carry) > 0.005 ? `<span class="${carry > 0 ? 'good-t' : 'neg'}">${carry > 0 ? '−' : '+'}${fmt(Math.abs(carry))}</span>` : '<span class="muted">–</span>'}</td>
+    <td class="n"><b>${fmt(invTotal(i))}</b></td><td class="n">${invPaid(i) ? fmt(invPaid(i)) : '<span class="muted">–</span>'}</td>
+    <td>${statePill(st)}${['sent', 'overdue'].includes(st) && i.dueDate ? `<div class="muted small">ครบ ${thDate(i.dueDate)}</div>` : ''}</td>
+    <td>${(i.payments || []).length ? checkCell(i) : ''}</td>
+    <td class="n" style="white-space:nowrap"><button class="btn ghost sm" data-act="doc-invoice" data-id="${esc(i.id)}">ใบแจ้งหนี้</button>${(i.payments || []).length ? `<button class="btn ghost sm" data-act="doc-receipt" data-id="${esc(i.id)}">ใบเสร็จ</button>` : ''}${st !== 'paid' && st !== 'draft' ? `<button class="btn ghost sm" data-act="pay-new" data-id="${esc(i.id)}">รับเงิน</button>` : ''}<button class="btn ghost sm" data-act="inv-edit" data-id="${esc(i.id)}">แก้ไข</button></td></tr>`; }).join('')}
+  </tbody><tfoot><tr><td colspan="2">${list.length} บิล</td><td>${fmt(sum(list, invHours))} ชม.</td><td class="n">${fmt(sum(list, invSub))}</td><td class="n">${fmt(sum(list, i => invExtras(i) - invCarry(i)))}</td><td class="n">${fmt(sum(list, invTotal))}</td><td class="n">${fmt(sum(list, invPaid))}</td><td colspan="3"></td></tr></tfoot></table>`;
+}
+// Under the student's name: open each stored slip, and upload a new one while something is still due
+function slipLinks(inv, st) {
+  const ids = (inv.payments || []).filter(p => p.slipId).map(p => p.slipId);
+  const up = st !== 'paid' ? `<button type="button" class="slip-up" data-act="slip-up" data-id="${esc(inv.id)}" title="อัปโหลดสลิป ระบบอ่านยอดแล้วบันทึกชำระให้ถ้ายอดตรง">${I.upload}อัปโหลดสลิป</button>` : '';
+  const view = ids.map((id, k) => `<button type="button" class="slip-up view" data-act="slip-view" data-v="${esc(id)}" title="ดูสลิป">${I.clip}สลิป${ids.length > 1 ? ' ' + (k + 1) : ''}</button>`).join('');
+  return up || view ? `<div class="slip-links">${view}${up}</div>` : '';
+}
+// "ตรวจ": who pressed the check, by their claude.ai name; press again to take your own check back
+function checkCell(inv) {
+  const by = checkedBy(inv); wantPeople(by.map(c => c.id));
+  const mine = !!ME.id && by.some(c => c.id === ME.id);
+  const chip = c => { const p = PEOPLE[c.id] || {}, me = c.id === ME.id, when = c.at ? new Date(c.at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    return `<${me ? `button type="button" data-act="chk-toggle" data-id="${esc(inv.id)}"` : 'span'} class="chk-by${me ? ' me' : ''}" title="เช็คโดย ${esc(personName(c.id))}${when ? ' · ' + esc(when) : ''}${me ? ' · คลิกเพื่อยกเลิกการเช็คของคุณ' : ''}">${p.avatarUrl ? `<img src="${esc(p.avatarUrl)}" alt="">` : '<i>✓</i>'}${esc(personName(c.id))}<small>${c.at ? esc(thDate(c.at.slice(0, 10))) : ''}</small></${me ? 'button' : 'span'}>`; };
+  const legacy = !by.length && legacyChecks(inv).length ? `<span class="muted small" title="ติ๊กในชีตเดิมโดย ${legacyChecks(inv).map(k => k === 'admin' ? 'Admin' : esc(tName(k))).join(', ')}">✓ ชีตเดิม</span>` : '';
+  const btn = mine ? '' : `<button type="button" class="btn sm chk-btn" data-act="chk-toggle" data-id="${esc(inv.id)}" ${ME.id ? 'title="เช็คว่าตรวจยอดแล้ว ระบบจะบันทึกชื่อคุณ"' : `disabled title="${ME.ready ? 'ต้องเข้าสู่ระบบ claude.ai ก่อนจึงจะเช็คได้' : 'กำลังตรวจสอบการเข้าสู่ระบบ'}"`}>${I.check || '✓'} เช็ค</button>`;
+  return `<div class="chk-cell">${by.map(chip).join('')}${legacy}${btn}</div>`;
+}
+function afterInvoices() { const q = $('#inv-q'); if (q) q.addEventListener('input', e => { S.ui.invQ = e.target.value; $('#inv-table').innerHTML = invTable(S.ui.month); }); }
+
+/* ================= classes & credits ================= */
+function viewClasses() {
+  const sel = pickMonth('month');
+  const tf = S.ui.clsTeacher, f = S.ui.clsFilter, t = todayISO();
+  const rows = [];
+  for (const inv of S.invoices.filter(i => i.month === sel)) (inv.sections || []).forEach((sec, si) => {
+    if (tf !== 'all' && sec.teacherId !== tf) return;
+    (sec.classes || []).forEach((c, ci) => rows.push({ inv, sec, si, c, ci }));
+  });
+  const shown = rows.filter(r => f === 'all' || (f === 'todo' ? r.c.status === 'scheduled' && r.c.date < t : f === 'cancel' ? ['cancelled', 'late_cancel'].includes(r.c.status) : true))
+    .sort((a, b) => a.c.date.localeCompare(b.c.date) || (a.c.start || '').localeCompare(b.c.start || ''));
+  const secs = S.invoices.filter(i => i.month === sel && i.status !== 'draft').flatMap(inv => (inv.sections || []).map(sec => ({ inv, sec }))).filter(x => tf === 'all' || x.sec.teacherId === tf);
+  const nodates = secs.filter(x => !(x.sec.classes || []).length);
+  const todo = rows.filter(r => r.c.status === 'scheduled' && r.c.date < t).length;
+  return `
+  <div class="page-head"><div><h1>คลาสและเครดิต</h1><p>อัปเดตสถานะคลาสระหว่างเดือน ระบบจะคิดเครดิตคงเหลือแล้วยกไปหักในบิลเดือนถัดไปให้เอง</p></div>
+    <button class="btn primary" data-act="cls-add" data-v="${sel}">${I.plus}เพิ่มคลาส</button></div>
+  ${monthChips('dash-month', sel, invMonths())}
+  <div class="card card-b toolbar">
+    <div class="chips">${[['todo', `ต้องอัปเดต (${todo})`], ['all', 'ทุกคลาส'], ['cancel', 'ยกเลิก']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="cls-filter" data-v="${k}">${l}</button>`).join('')}</div>
+    <select class="input" id="cls-teacher" style="width:auto" aria-label="ครู"><option value="all">ครูทุกคน</option>${teachersSorted().map(x => `<option value="${esc(x.id)}" ${tf === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+  </div>
+  <div class="card"><div class="card-h"><h2>ตารางคลาส ${esc(thMonthLong(sel))}</h2><span class="muted small">${rows.length} คลาสที่มีวันเวลา · ${nodates.length} วิชาจองเป็นจำนวนชั่วโมง ยังไม่ลงวัน</span></div><div class="card-b tbl-wrap">
+    ${shown.length ? `<table class="t"><thead><tr><th>วันที่</th><th>เวลา</th><th>นักเรียน</th><th>วิชา</th><th class="n">ชม.</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
+    ${shown.map(r => { const s = studentById(r.inv.studentId), late = r.c.status === 'scheduled' && r.c.date < t; return `<tr${late ? ' class="row-warn"' : ''}><td>${esc(thDate(r.c.date))}</td><td>${esc(r.c.start || '')}${r.c.end ? '–' + esc(r.c.end) : ''}</td><td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span></td><td>${esc(secLabel(r.sec))}</td><td class="n">${fmt(r.c.hours)}</td>
+      <td><select class="input sm st-${r.c.status}" data-cls="${esc(r.inv.id)}|${r.si}|${r.ci}" aria-label="สถานะ">${Object.entries(CLASS_STATUS).map(([k, v]) => `<option value="${k}" ${k === r.c.status ? 'selected' : ''}>${v.th}</option>`).join('')}</select></td>
+      <td class="small">${esc(r.c.note || '')}</td><td class="n"><button class="btn ghost sm" data-act="cls-edit" data-v="${esc(r.inv.id)}|${r.si}|${r.ci}">แก้ไข</button></td></tr>`; }).join('')}
+    </tbody></table>` : `<div class="empty">${f === 'todo' ? 'ไม่มีคลาสที่ค้างอัปเดต' : 'ยังไม่มีคลาสที่ลงวันเวลาไว้ในเดือนนี้'}</div>`}
+  </div></div>
+  <div class="card"><div class="card-h"><h2>สรุปเครดิตรายวิชา ${esc(thMonthLong(sel))}</h2><span class="muted small">ยอดยกมา + ค่าเรียนที่จ่าย − คลาสที่คิดเงิน = ยอดยกไปเดือนถัดไป</span></div><div class="card-b tbl-wrap">
+    ${secs.length ? `<table class="t"><thead><tr><th>นักเรียน</th><th>วิชา</th><th class="n">ชม.ที่จอง</th><th class="n">ชม.ที่คิดเงิน</th><th class="n">ยกมา</th><th class="n">จ่ายเดือนนี้</th><th class="n">คิดเงิน</th><th class="n">ยกไป</th></tr></thead><tbody>
+    ${secs.sort((a, b) => (studentById(a.inv.studentId)?.name || '').localeCompare(studentById(b.inv.studentId)?.name || '')).map(({ inv, sec }) => { const L = ledgerRow(sec.courseId, sel) || {}; const s = studentById(inv.studentId); return `<tr><td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span></td><td>${esc(secLabel(sec))}</td><td class="n">${fmt(sec.plannedHours)}</td><td class="n">${fmt(chargedHours(sec))}</td><td class="n">${fmt((L.opening || 0) + (L.adj || 0))}</td><td class="n">${fmt(L.paid)}</td><td class="n">${fmt(L.charged)}</td><td class="n ${L.closing < 0 ? 'neg' : L.closing > 0 ? 'good-t' : ''}"><b>${fmt(L.closing)}</b></td></tr>`; }).join('')}
+    </tbody></table>` : '<div class="empty">ยังไม่มีบิลที่ส่งแล้วในเดือนนี้</div>'}
+  </div></div>`;
+}
+function afterClasses() {
+  const t = $('#cls-teacher'); if (t) t.addEventListener('change', e => { S.ui.clsTeacher = e.target.value; render(); });
+  $$('[data-cls]').forEach(el => el.addEventListener('change', async e => {
+    const [iid, si, ci] = el.dataset.cls.split('|'); const inv = S.invoices.find(i => i.id === iid); if (!inv) return;
+    const d = JSON.parse(JSON.stringify(inv)); d.sections[+si].classes[+ci].status = e.target.value;
+    el.disabled = true;
+    try { await store.set('invoices', iid, clean(d)); toast('อัปเดตสถานะแล้ว เครดิตคำนวณใหม่ให้อัตโนมัติ'); } catch (err) { el.disabled = false; }
+  }));
+  bindTips();
+}
+
+/* ================= payments ledger ================= */
+function viewPayments() {
+  const sel = pickMonth('month');
+  const f = S.ui.payFilter || 'all';
+  const rows = [];
+  for (const inv of S.invoices.filter(i => i.month === sel)) (inv.payments || []).forEach((p, pi) => rows.push({ inv, p, pi }));
+  const shown = rows.filter(r => f === 'all' || (f === 'unverified' ? !verified(r.inv) : f === 'nodate' ? !r.p.date : true))
+    .sort((a, b) => (a.p.date || '9').localeCompare(b.p.date || '9') || (a.p.time || '').localeCompare(b.p.time || ''));
+  const tIds = teachersSorted().map(t => t.id);
+  const byAcc = {}; rows.forEach(r => { const a = r.p.toAccountId || '_none'; byAcc[a] = (byAcc[a] || 0) + (+r.p.amount || 0); });
+  return `
+  <div class="page-head"><div><h1>รับเงินค่าเรียน</h1><p>สมุดรับเงินของบิลเดือน${esc(thMonthLong(sel))} แทนชีต Invoice MP เดิม</p></div>
+    <div class="toolbar"><button class="btn" data-act="export-xlsx" data-v="${sel}">${I.dl}ส่งออก Excel</button></div></div>
+  ${monthChips('dash-month', sel, invMonths())}
+  <div class="kpis">${Object.entries(byAcc).map(([a, v]) => `<div class="card kpi"><div class="k">${esc(a === '_none' ? 'ไม่ระบุบัญชี' : accShort(accountById(a)))}</div><div class="v">${baht(v)}</div><div class="s">${esc(accountById(a)?.accountName || '')}</div></div>`).join('')}</div>
+  <div class="card"><div class="card-h"><h2>รายการโอน ${rows.length} รายการ</h2><div class="chips">${[['all', 'ทั้งหมด'], ['unverified', 'รอตรวจยอด'], ['nodate', 'ไม่มีวันที่']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="pay-filter" data-v="${k}">${l}</button>`).join('')}</div></div><div class="card-b tbl-wrap">
+    ${shown.length ? `<table class="t"><thead><tr><th>วันที่</th><th>เวลา</th><th>นักเรียน</th><th>บิล</th>${tIds.map(t => `<th class="n">${esc(tName(t).replace(/^Kru\s*/, ''))}</th>`).join('')}<th class="n">ยอดโอน</th><th>โอนจาก</th><th>เข้าบัญชี</th><th>ตรวจ</th></tr></thead><tbody>
+    ${shown.map(({ inv, p }) => { const s = studentById(inv.studentId), share = invPaid(inv) ? (+p.amount || 0) / invPaid(inv) : 0; return `<tr><td>${p.date ? esc(thDate(p.date)) : '<span class="neg small">ไม่มีวันที่</span>'}</td><td>${esc(p.time || '')}</td><td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span></td><td><button class="btn ghost sm" data-act="doc-receipt" data-id="${esc(inv.id)}">${esc(inv.number)}</button></td>
+      ${tIds.map(t => { const v = sum((inv.sections || []).filter(x => x.teacherId === t), x => secShare(inv, x).paidShare) * share; return `<td class="n">${v ? fmt(v) : '<span class="muted">–</span>'}</td>`; }).join('')}
+      <td class="n" style="white-space:nowrap"><b>${fmt(p.amount)}</b>${p.slipId ? ` <button type="button" class="slip-up view" data-act="slip-view" data-v="${esc(p.slipId)}" title="ดูสลิป">${I.clip}</button>` : ''}</td><td>${esc(p.fromBank || '')}</td><td>${esc(accShort(accountById(p.toAccountId)))}</td><td>${checkCell(inv)}</td></tr>`; }).join('')}
+    </tbody><tfoot><tr><td colspan="4">รวม</td>${tIds.map(t => `<td class="n">${fmt(sum(shown, ({ inv, p }) => sum((inv.sections || []).filter(x => x.teacherId === t), x => secShare(inv, x).paidShare) * (invPaid(inv) ? (+p.amount || 0) / invPaid(inv) : 0)))}</td>`).join('')}<td class="n">${fmt(sum(shown, r => r.p.amount))}</td><td colspan="3"></td></tr></tfoot></table>` : '<div class="empty">ยังไม่มีรายการรับเงินในเดือนนี้</div>'}
+  </div></div>`;
+}
+
+/* ================= master data ================= */
+function viewMaster() {
+  const tab = S.ui.masterTab;
+  const tabs = [['school', 'ข้อมูลโรงเรียน'], ['students', 'นักเรียน & วิชาที่เรียน'], ['teachers', 'ครู'], ['accounts', 'บัญชีรับเงิน'], ['pricing', 'ราคาค่าเรียน'], ['import', 'นำเข้าข้อมูล']];
+  return `<div class="page-head"><div><h1>ข้อมูลหลัก</h1><p>ข้อมูลที่ใช้ออกบิลและคำนวณยอดอัตโนมัติ</p></div></div>
+  <div class="seg" role="tablist">${tabs.map(([k, l]) => `<button role="tab" class="${tab === k ? 'on' : ''}" data-act="master-tab" data-v="${k}">${l}</button>`).join('')}</div>${MASTER[tab]()}`;
+}
+const MASTER = {
+  school() {
+    const dv = k => FD.school && k in FD.school.values ? FD.school.values[k] : null;
+    const s = { ...S.settings, subjects: (S.settings.subjects || []).join(', ') }; SCHOOL_KEYS.forEach(k => { if (dv(k) !== null) s[k] = dv(k); });
+    const f = (k, l, extra = '') => `<label class="f">${l}<input class="input" id="set-${k}" value="${esc(s[k] ?? '')}" ${extra}></label>`;
+    return `<div id="school-bar">${schoolBarHTML()}</div><div class="card card-b" id="school-form" style="display:flex;flex-direction:column;gap:14px">
+      <div class="grid3">${f('schoolName', 'ชื่อโรงเรียน (หัวบิล)')}${f('phone', 'Call')}${f('lineId', 'Line')}</div>
+      <label class="f">ที่อยู่ (ถ้ามี)<textarea class="input" id="set-address" rows="2">${esc(s.address || '')}</textarea></label>
+      <div class="grid4">${f('invoicePrefix', 'คำนำหน้าเลขบิล')}${f('receiptPrefix', 'คำนำหน้าเลขใบเสร็จ')}${f('issueDay', 'วันที่ออกบิล (วันที่ของเดือน)', 'type="number" min="1" max="28"')}${f('dueDay', 'วันครบกำหนดชำระ', 'type="number" min="1" max="28"')}</div>
+      <div class="grid2"><label class="f">บัญชีรับเงินกลาง (ใช้เมื่อบิลมีหลายครู)<select class="input" id="set-defaultAccountId"><option value="">–</option>${S.accounts.map(a => `<option value="${esc(a.id)}" ${s.defaultAccountId === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select></label>
+      <label class="f">วิชาที่เปิดสอน (คั่นด้วยจุลภาค)<input class="input" id="set-subjects" value="${esc(s.subjects || '')}"></label></div>
+      <div><button class="btn primary" data-act="save-school">บันทึก</button></div></div>`;
+  },
+  students() {
+    return `<div class="card"><div class="card-h"><h2>นักเรียน ${S.students.length} คน</h2><div class="toolbar"><label class="search">${I.search}<input class="input" id="stu-q" type="search" placeholder="ค้นหา" value="${esc(S.ui.stuQ)}" aria-label="ค้นหานักเรียน"></label><label class="btn sm" title="ไฟล์ตารางเรียน student-bills-….csv หรือไฟล์รายชื่อ (Student, Year, School, Parent, Phone, Subject, Tutor)">${I.upload}นำเข้าจากไฟล์<input type="file" id="stu-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/plain,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label><button class="btn primary sm" data-act="student-edit">${I.plus}เพิ่มนักเรียน</button></div></div>
+      <div class="card-b" id="stu-import" style="padding-bottom:0"></div>
+      <div class="card-b tbl-wrap" id="stu-table">${studentTable()}</div></div>`;
+  },
+  teachers() {
+    return `<div class="card"><div class="card-h"><h2>ครูผู้สอน</h2><div class="toolbar"><label class="btn sm" title="ไฟล์รายชื่อครู (Tutor / Teacher / ครู หรือ Name, Subject, Account) หรือไฟล์ตารางเรียน student-bills-….csv ครูที่ยังไม่มีในระบบจะถูกเพิ่มให้ทันที">${I.upload}นำเข้าจากไฟล์<input type="file" id="tch-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/plain,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label><button class="btn primary sm" data-act="teacher-edit">${I.plus}เพิ่มครู</button></div></div><div class="card-b" id="tch-import" style="padding-bottom:0"></div><div class="card-b tbl-wrap">
+      <table class="t"><thead><tr><th>ชื่อ</th><th>วิชา</th><th>บัญชีรับเงิน (บิลวิชาเดียว)</th><th class="n">นักเรียน</th><th></th></tr></thead><tbody>
+      ${teachersSorted().map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${esc(t.subject || '')}</td><td>${esc(accLabel(accountById(t.accountId)))}</td><td class="n">${S.courses.filter(c => c.teacherId === t.id && c.active !== false).length}</td><td class="n"><button class="btn ghost sm" data-act="teacher-edit" data-id="${esc(t.id)}">แก้ไข</button></td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  },
+  accounts() {
+    return `<div class="card"><div class="card-h"><h2>บัญชีรับเงินค่าเรียน</h2><button class="btn primary sm" data-act="account-edit">${I.plus}เพิ่มบัญชี</button></div><div class="card-b tbl-wrap">
+      <table class="t"><thead><tr><th>ธนาคาร</th><th>เลขบัญชี</th><th>ชื่อบัญชี (Payable to)</th><th></th></tr></thead><tbody>
+      ${S.accounts.map(a => `<tr><td><b>${esc(BANK_LABEL[a.bank] || a.bank)}</b></td><td>${esc(a.accountNo)}</td><td>${esc(a.accountName)}</td><td class="n"><button class="btn ghost sm" data-act="account-edit" data-id="${esc(a.id)}">แก้ไข</button></td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  },
+  pricing() {
+    const p = pricing(), rows = FD.pricing && FD.pricing.rows;
+    const used = {}; for (const c of S.courses) if (c.active !== false) { const q = courseQualId(c); if (q) used[q] = (used[q] || 0) + 1; }
+    const nq = noQualCourses().length;
+    return `<div id="pricing-bar">${pricingBarHTML()}</div><div class="card card-b" style="display:flex;flex-direction:column;gap:6px"><div class="muted">ทุกวิชาเลือก Qualification แล้วราคาต่อชั่วโมงตามตารางนี้ (ไม่มีราคาแยกรายวิชา) ชั้นปีในตารางใช้เลือก Qualification ให้อัตโนมัติ (เขียนเป็นช่วงได้ เช่น Yr1-Yr8)</div>
+      <div class="muted small">แก้ราคาแล้วกดบันทึก: วิชาที่ใช้ Qualification นั้นและบิลร่างทุกใบเปลี่ยนตามทันที บิลที่ส่งไปแล้วไม่เปลี่ยน · ย้ายชั้นปีไป Qualification อื่น: วิชาที่ระบบเลือกให้ตามชั้นปีย้ายตามด้วย${nq ? ` · <span class="warn-t">มี ${nq} วิชาที่ยังไม่ได้เลือก Qualification</span>` : ''}</div></div>
+      <div id="pricing-form" style="display:flex;flex-direction:column;gap:14px">${Object.entries(BOARDS).map(([b, label]) => `<div class="card"><div class="card-h"><h2>${esc(label)}</h2><button class="btn ghost sm" data-act="price-add" data-v="${b}">${I.plus}เพิ่ม Qualification</button></div><div class="card-b tbl-wrap">
+        <table class="t"><thead><tr><th>Qualification</th><th>ชั้นปีที่เลือกให้อัตโนมัติ</th><th class="n">บาท / ชม.</th><th class="n">วิชาที่ใช้</th><th></th></tr></thead>
+        <tbody data-board="${b}">${(rows ? rows[b] || [] : p[b] || []).map(q => priceRow(b, q, used[q.id] || 0)).join('')}</tbody></table></div></div>`).join('')}
+      <div class="toolbar"><button class="btn primary" data-act="save-pricing">บันทึกราคา</button><span class="muted small">${editedLine(S.settings)}</span></div>
+      ${pricingHistoryHTML()}</div>`;
+  },
+  import() {
+    const iss = S.importIssues, us = [...S.usage].sort((a, b) => (b.month || b.id).localeCompare(a.month || a.id));
+    return `<div class="card card-b" style="display:flex;flex-direction:column;gap:12px">
+      <h2>นำเข้าชั่วโมงเรียนจากตารางเรียน</h2>
+      <div class="muted">เลือกไฟล์ที่ export จากระบบจัดตารางสอน (student-bills-ปี-เดือน-….csv หรือ .xlsx) แล้วระบบนำเข้าให้ทันที: จับคู่นักเรียนและวิชาเอง เพิ่มนักเรียน/วิชาใหม่ให้ และอัปเดตยอดยกมาในบิลร่างเดือนถัดไป แถวที่ระบบไม่แน่ใจ (ชื่อซ้ำหรือชื่อคล้ายคนเดิม) จะรอให้เลือกแล้วนำเข้าอีกครั้ง ใช้เฉพาะชั่วโมงจากไฟล์ ราคาและยอดจ่ายใช้จากระบบนี้ นำเข้าเดือนเดิมซ้ำได้ ข้อมูลใหม่จะแทนที่ของเดิม</div>
+      <div class="toolbar"><input type="file" id="pl-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/plain,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="input" style="max-width:380px" aria-label="เลือกไฟล์ตารางเรียน"></div>
+      <div id="pl-preview"></div>
+      ${us.length ? `<div><b>เดือนที่บันทึกแล้ว (${us.length})</b> <span class="muted small">แต่ละเดือนเก็บแยกกัน นำเข้าเดือนใหม่ไม่ลบเดือนอื่น · ไฟล์เดือนเดิมนำเข้าซ้ำ = แทนที่เดือนนั้น · ไฟล์เดียวมีหลายเดือนก็ได้</span></div><table class="t"><thead><tr><th>เดือน</th><th>ไฟล์</th><th>นำเข้าเมื่อ</th><th class="n">วิชา</th><th></th></tr></thead><tbody>${us.map(u => `<tr><td>${esc(thMonthLong(u.month || u.id))}</td><td class="small">${esc(u.file || '')}</td><td class="nw small">${u.importedAt ? esc(thDate(u.importedAt.slice(0, 10))) + ' ' + esc(u.importedAt.slice(11, 16)) : '–'}</td><td class="n">${Object.keys(u.rows || {}).length} <span class="muted small">· ${sum(Object.values(u.rows || {}), x => +x.classes || 0)} คลาส</span></td><td class="n"><button class="btn ghost sm" data-act="usage-del" data-v="${esc(u.month || u.id)}">ลบข้อมูลเดือนนี้</button></td></tr>`).join('')}</tbody></table>` : ''}
+    </div>
+    <div class="card card-b" style="display:flex;flex-direction:column;gap:12px">
+      <h2>นำเข้าสมุดรับเงินจาก Excel</h2>
+      <div class="muted">อ่านทุกชีตที่ชื่อขึ้นต้นด้วย “Invoice MP” แล้วตามด้วยชื่อเดือน (เช่น Invoice MP Dec) แต่ละแถวจะกลายเป็นบิลของเดือนนั้นพร้อมการรับเงิน นักเรียนหรือวิชาที่ยังไม่มีจะถูกสร้างให้ บิลที่มีอยู่แล้วจะถูกข้าม</div>
+      <div class="toolbar"><input type="file" id="imp-file" accept=".xlsx" class="input" style="max-width:380px" aria-label="เลือกไฟล์ Excel"></div>
+      <div id="imp-preview"></div></div>
+      ${iss && iss.items && iss.items.length ? `<div class="card card-b"><h2>ข้อสังเกตจากไฟล์ที่นำเข้า</h2><p class="muted small">${esc(iss.source || '')}</p><ul class="notes small">${iss.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`;
+  },
+};
+function priceRow(board, q, n = 0) {
+  return `<tr data-qid="${esc(q.id)}"><td><input class="input" data-pq="name" value="${esc(q.name)}" placeholder="เช่น IGCSE" aria-label="ชื่อ Qualification"></td>
+    <td><input class="input" data-pq="years" value="${esc(q.yearsText ?? compactYears(q.years || []))}" placeholder="${board === 'US' ? 'G6-G7' : board === 'UK' ? 'Yr9-Yr11' : 'Uni'}" aria-label="ชั้นปี"></td>
+    <td class="n" style="width:140px"><input class="input num" type="number" min="0" step="50" data-pq="price" value="${esc(q.priceText ?? (q.price || ''))}" aria-label="ราคาต่อชั่วโมง"></td>
+    <td class="n">${n || '<span class="muted">–</span>'}</td>
+    <td class="n">${n ? `<span class="muted small" title="ย้ายวิชาที่ใช้อยู่ไประดับอื่นก่อนจึงจะลบได้">ใช้อยู่</span>` : '<button class="btn ghost sm" data-act="price-del">ลบ</button>'}</td></tr>`;
+}
+function studentTable() {
+  const q = (S.ui.stuQ || '').toLowerCase();
+  const list = S.students.filter(s => !q || `${s.name} ${s.parentName} ${s.year} ${s.family} ${s.school}`.toLowerCase().includes(q)).sort((a, b) => yearNum(b.year) - yearNum(a.year) || a.name.localeCompare(b.name));
+  if (!list.length) return '<div class="empty">ไม่พบนักเรียน</div>';
+  return `<table class="t"><thead><tr><th>ชื่อ</th><th>ชั้นปี</th><th>Board / โรงเรียน</th><th>วิชาที่เรียน</th><th class="n">ยอดคงเหลือ</th><th></th></tr></thead><tbody>
+  ${list.map(s => { const cs = coursesOf(s.id); const b = sum(cs, c => balanceNow(c.id)); return `<tr><td><b>${esc(stuLabel(s))}</b>${s.parentName ? `<div class="muted small">${esc(s.parentName)}</div>` : ''}</td><td>${esc(s.year)}</td><td class="small">${esc([BOARDS[stuBoard(s)], s.school].filter(Boolean).join(' · '))}</td>
+    <td>${cs.map(c => `<span class="tag" ${c.active === false ? 'style="opacity:.5"' : ''}>${esc(c.subject)} · ${esc(tName(c.teacherId).replace(/^Kru\s*/, ''))}${qualName(c) ? ' · ' + esc(qualName(c)) + ' ' + fmt(courseRate(c)) : ' · <span class="warn-t">ยังไม่เลือก Qualification</span>'}</span>`).join('')}</td>
+    <td class="n ${b < 0 ? 'neg' : ''}">${Math.abs(b) > 0.5 ? fmt(b) : '<span class="muted">–</span>'}</td><td class="n"><button class="btn ghost sm" data-act="student-edit" data-id="${esc(s.id)}">แก้ไข</button></td></tr>`; }).join('')}
+  </tbody></table>`;
+}
+function afterMaster() {
+  const q = $('#stu-q'); if (q) q.addEventListener('input', e => { S.ui.stuQ = e.target.value; $('#stu-table').innerHTML = studentTable(); });
+  const f = $('#imp-file'); if (f) f.addEventListener('change', e => e.target.files[0] && previewImport(e.target.files[0]));
+  const pf = $('#pl-file'); if (pf) { pf.addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) previewPlanner(f); }); if (PL) renderPlanner(); } // cleared so the same file name can be picked again
+  const sf = $('#stu-file'); if (sf) { sf.addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importStudents(f); }); if (SI) renderStudentImport(); }
+  const tf = $('#tch-file'); if (tf) tf.addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importTeachers(f); });
+  if (TI) renderTeacherImport();
+  const pfm = $('#pricing-form'); if (pfm) pfm.addEventListener('input', pricingDraftUpdate);
+  const sfm = $('#school-form'); if (sfm) { sfm.addEventListener('input', schoolDraftUpdate); sfm.addEventListener('change', schoolDraftUpdate); }
+}
+
+const VIEWS = { dashboard: viewDashboard, invoices: viewInvoices, classes: viewClasses, payments: viewPayments, master: viewMaster };
+const AFTER = { dashboard: bindTips, invoices: afterInvoices, classes: afterClasses, master: afterMaster };
+
+/* --- page forms that keep what was typed until it is saved --- */
+const pricingDraftStart = () => ({ base: JSON.stringify(pricing()), rows: null, ack: false, lowAck: '' });
+const pricingRowsOf = p => Object.fromEntries(Object.keys(BOARDS).map(b => [b, (p[b] || []).map(q => ({ id: q.id, name: q.name, yearsText: compactYears(q.years || []), priceText: String(q.price ?? '') }))]));
+function pricingDraftUpdate() {
+  const fd = FD.pricing || (FD.pricing = pricingDraftStart());
+  fd.rows = Object.fromEntries(Object.keys(BOARDS).map(b => [b, $$(`tbody[data-board="${b}"] tr[data-qid]`).map(tr => ({ id: tr.dataset.qid, name: $('[data-pq="name"]', tr).value, yearsText: $('[data-pq="years"]', tr).value, priceText: $('[data-pq="price"]', tr).value }))]));
+  renderPricingBar();
+}
+function pricingBarHTML() {
+  const fd = FD.pricing; if (!fd) return '';
+  const moved = JSON.stringify(pricing()) !== fd.base && S.settings.editedBy !== ME.id;
+  return `<div class="banner toolbar" style="justify-content:space-between"><span><b>ราคาที่แก้ยังไม่ได้บันทึก</b> ค่าที่พิมพ์ไว้ยังอยู่แม้หน้าโหลดข้อมูลใหม่ กด “บันทึกราคา” เพื่อใช้${moved ? ` · <span class="warn-t">ระหว่างนี้ ${esc(editedLine(S.settings))} บันทึกแล้วจะใช้ค่าของคุณแทน</span>` : ''}</span><span class="toolbar"><button class="btn primary sm" data-act="save-pricing">บันทึกราคา</button><button class="btn ghost sm" data-act="pricing-discard">ยกเลิกที่แก้</button></span></div>`;
+}
+const renderPricingBar = () => { const el = $('#pricing-bar'); if (el) el.innerHTML = pricingBarHTML(); };
+function pricingHistoryHTML() {
+  const h = S.pricingHistory || []; if (!h.length) return '<p class="muted small">ประวัติการแก้ราคาจะแสดงที่นี่ (เก็บ 30 ครั้งล่าสุด: ใคร เมื่อไร ราคาก่อนและหลัง)</p>';
+  wantPeople(h.map(x => x.by));
+  const sum = p => Object.keys(BOARDS).map(b => (p[b] || []).length ? `${b} ${(p[b] || []).map(q => fmt(q.price)).join(' / ')}` : '').filter(Boolean).join(' · ');
+  return `<details class="card card-b"><summary><b>ประวัติการแก้ราคา</b> <span class="muted small">${h.length} ครั้ง</span></summary><table class="t"><thead><tr><th>เมื่อ</th><th>โดย</th><th>ก่อน</th><th>หลัง</th><th></th></tr></thead><tbody>${h.map((x, i) => `<tr><td class="nw small">${esc(whenText(x.at))}</td><td class="small">${esc(x.by ? personName(x.by) : '–')}</td><td class="small">${esc(sum(x.before || {}))}</td><td class="small"><b>${esc(sum(x.after || {}))}</b></td><td class="n nw"><button class="btn ghost sm" data-act="pricing-use" data-v="${i}" data-w="before">ใช้ราคาก่อนแก้</button></td></tr>`).join('')}</tbody></table></details>`;
+}
+function schoolBarHTML() {
+  const fd = FD.school; if (!fd) return '';
+  const moved = schoolPart(S.settings) !== fd.base && S.settings.editedBy !== ME.id;
+  return `<div class="banner toolbar" style="justify-content:space-between"><span><b>ข้อมูลโรงเรียนที่แก้ยังไม่ได้บันทึก</b>${moved ? ` · <span class="warn-t">ระหว่างนี้ ${esc(editedLine(S.settings))}</span>` : ''}</span><span class="toolbar"><button class="btn primary sm" data-act="save-school">บันทึก</button><button class="btn ghost sm" data-act="school-discard">ยกเลิกที่แก้</button></span></div>`;
+}
+function schoolDraftUpdate(e) {
+  const el = e.target; if (!el.id || !el.id.startsWith('set-')) return;
+  const fd = FD.school || (FD.school = { base: schoolPart(S.settings), values: {}, ack: false });
+  fd.values[el.id.slice(4)] = el.value;
+  const b = $('#school-bar'); if (b) b.innerHTML = schoolBarHTML();
+}
