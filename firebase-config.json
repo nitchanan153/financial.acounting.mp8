@@ -1,8 +1,8 @@
 {
-  "apiKey": "",
-  "authDomain": "",
-  "projectId": "",
-  "storageBucket": "",
-  "messagingSenderId": "",
-  "appId": ""
+  "apiKey": "AIzaSyBbluiSQt82zzj-BlLzGU32seKLNiDb1hE",
+  "authDomain": "fa-mp8.firebaseapp.com",
+  "projectId": "fa-mp8",
+  "storageBucket": "fa-mp8.firebasestorage.app",
+  "messagingSenderId": "330615495961",
+  "appId": "1:330615495961:web:67d67db00b498f0785b988"
 }
