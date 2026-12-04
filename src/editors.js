@@ -188,6 +188,30 @@ function paymentModal(invId) {
   };
 }
 
+// "จ่ายแล้ว": records the amount still due as received today (into the bill's account), gives a receipt number and
+// turns a draft into sent; the payment can be changed or removed in the bill editor like any other
+function markPaid(ids, fromSelection) {
+  const list = ids.map(id => S.invoices.find(i => i.id === id)).filter(i => i && invDue(i) > 0.005);
+  if (!list.length) return toast('บิลที่เลือกจ่ายครบแล้ว');
+  const total = sum(list, invDue), today = todayISO();
+  const lines = list.slice(0, 8).map(i => `${esc(i.number)} · ${esc(stuLabel(studentById(i.studentId)))} · ${esc(baht(invDue(i)))}`).join('<br>') + (list.length > 8 ? `<br>… อีก ${list.length - 8} ใบ` : '');
+  confirmBox(`บันทึกว่า${list.length > 1 ? `บิล ${list.length} ใบ` : ''}จ่ายครบแล้ว รวม <b>${esc(baht(total))}</b> วันที่รับเงิน ${esc(thDate(today))}
+    <span class="muted small" style="display:block;margin-top:8px">${lines}</span>
+    <span class="muted small" style="display:block;margin-top:8px">ระบบบันทึกรายการรับเงินเท่ายอดที่ค้าง ออกเลขใบเสร็จ และเปลี่ยนบิลร่างเป็นส่งแล้ว แก้หรือลบรายการได้ที่ปุ่มแก้ไขของบิล</span>`, 'บันทึกว่าจ่ายแล้ว', async () => {
+    const used = S.invoices.map(i => i.receiptNo); let ok = 0;
+    for (const inv of list) {
+      const x = JSON.parse(JSON.stringify(inv)), amount = invDue(inv);
+      x.payments = (x.payments || []).concat([{ date: today, time: null, fromBank: '', toAccountId: x.payToAccountId || S.settings.defaultAccountId || '', amount, note: 'กดว่าจ่ายแล้ว', by: ME.id || null }]);
+      if (!x.receiptNo) { x.receiptNo = nextNo(S.settings.receiptPrefix || 'RC', x.month, used); used.push(x.receiptNo); }
+      if (x.status === 'draft') x.status = 'sent';
+      try { await saveWithRetry('invoices', inv.id, clean(x)); ok++; INV_SEL.delete(inv.id); } catch (e) { break; }
+    }
+    if (fromSelection && ok === list.length) INV_SEL.clear();
+    closeModal(); render();
+    toast(ok === list.length ? `บันทึกว่าจ่ายแล้ว ${ok} ใบ รวม ${baht(total)}` : `บันทึกได้ ${ok} จาก ${list.length} ใบ กดอีกครั้งสำหรับที่เหลือ`, 5000);
+  });
+}
+
 /* ================= batch: bills for a whole month ================= */
 function batchModal(month) {
   const m = month || nextBillingMonth();
@@ -446,7 +470,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal-
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act, id = el.dataset.id, v = el.dataset.v;
-  const writes = ['inv-new', 'inv-edit', 'pay-new', 'batch-open', 'cls-add', 'cls-edit', 'save-school', 'save-pricing', 'teacher-edit', 'account-edit', 'student-edit', 'imp-run'];
+  const writes = ['inv-new', 'inv-edit', 'pay-new', 'inv-paid', 'inv-paid-sel', 'batch-open', 'cls-add', 'cls-edit', 'save-school', 'save-pricing', 'teacher-edit', 'account-edit', 'student-edit', 'imp-run'];
   if (writes.includes(act) && !S.canWrite) return toast('บัญชีนี้ดูได้อย่างเดียว');
   const d = ED && ED.d;
   switch (act) {
@@ -475,6 +499,9 @@ document.addEventListener('click', async e => {
     case 'payrow-add': (d.payments ||= []).push({ date: todayISO(), time: '', fromBank: '', toAccountId: d.payToAccountId, amount: Math.max(0, r2(invTotal(d) - invPaid(d))), note: '' }); rerenderInvoice(); break;
     case 'payrow-del': d.payments.splice(+el.dataset.i, 1); rerenderInvoice(); break;
     case 'pay-new': paymentModal(id); break;
+    case 'inv-paid': markPaid([id]); break;
+    case 'inv-paid-sel': markPaid(invSelected(v).map(i => i.id), true); break;
+    case 'inv-sel-clear': INV_SEL.clear(); $$('.inv-sel').forEach(c => { c.checked = false; c.closest('tr').classList.remove('picked'); }); updateInvBulk(); break;
     case 'batch-open': batchModal(v); break;
     case 'cls-add': classModal(v); break;
     case 'cls-edit': classModal(S.ui.month, v); break;
