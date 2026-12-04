@@ -6,7 +6,7 @@ import base64, json, pathlib, sys
 
 root = pathlib.Path(__file__).parent
 src = root / "src"
-APP = ["core.js", "views.js", "editors.js", "docs.js", "import.js", "slips.js", "planner.js", "move.js"]
+APP = ["core.js", "views.js", "editors.js", "docs.js", "import.js", "slips.js", "planner.js", "billsfile.js", "move.js"]
 BOOT = "\nshell(); render(); connect(); connectUser();\n"
 css = (src / "style.css").read_text()
 logo = "data:image/png;base64," + base64.b64encode((src / "logo.png").read_bytes()).decode()

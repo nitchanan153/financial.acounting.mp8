@@ -37,7 +37,7 @@ function invoiceEditor(id, month, studentId) {
   const m = src ? src.month : (month || nextBillingMonth());
   const d = src ? JSON.parse(JSON.stringify(src)) : { studentId: studentId || '', month: m, issueDate: `${m}-${pad(S.settings.issueDay || 1)}`, dueDate: `${m}-${pad(S.settings.dueDay || 3)}`, sections: [], extras: [], payToAccountId: '', status: 'draft', payments: [], checks: { admin: false }, note: '' };
   ED = { kind: 'invoice', id: src ? src.id : null, d, wasDraft: !src || src.status === 'draft', baseAt: (src && src.editedAt) || '' };
-  if (ED.wasDraft) applyDraftPrices(d);
+  if (ED.wasDraft && !fromTimetable(d)) applyDraftPrices(d);
   if (!src && d.studentId) fillSections();
   openModal(invoiceHTML(), 'wide'); bindInvoice();
 }
@@ -90,12 +90,13 @@ function usageLine(sec, si) { // hours for this bill's month from the class plan
     <b>เดือนนี้คิด ${fmt(h)} ชม. ตามตาราง</b>${ED.wasDraft && Math.abs(h - (+sec.plannedHours || 0)) > 0.01 ? `<button class="btn sm" data-act="hours-from-usage" data-i="${si}">จอง ${fmt(h)} ชม. ตามตาราง</button>` : ''}</div>`;
 }
 function sectionHTML(sec, si) {
-  const d = ED.d, live = balanceBefore(sec.courseId, d.month), drift = Math.abs(live - (+sec.carry || 0)) > 0.5;
+  const d = ED.d, live = balanceBefore(sec.courseId, d.month), drift = !fromTimetable(d) && Math.abs(live - (+sec.carry || 0)) > 0.5;
   const prevRow = (ledgers()[sec.courseId] || []).filter(x => x.month < d.month).pop();
   const pc = plannedClassHours(sec), cc = courseById(sec.courseId), cur = cc ? courseRate(cc) : null, q = secQual(sec);
   const cq = cc ? courseQual(cc) : null;
   // drafts always use the qualification price; a sent bill keeps the price it went out with unless asked to update
-  const priceHint = !cq ? '<span class="warn-t small">วิชานี้ยังไม่ได้เลือก Qualification</span>'
+  const priceHint = fromTimetable(d) ? `<span class="muted small">ราคาและเครดิตจากตารางเรียน${d.srcFile ? ' · ' + esc(d.srcFile) : ''}</span>`
+    : !cq ? '<span class="warn-t small">วิชานี้ยังไม่ได้เลือก Qualification</span>'
     : d.status !== 'draft' && Math.abs(cur - (+sec.rate || 0)) > 0.01 ? `<span class="warn-t small">ราคาตอนออกบิล · ${esc(cq.name)} ตอนนี้ ${fmt(cur)}</span><button class="btn sm" data-act="rate-refresh" data-i="${si}">ใช้ราคาปัจจุบัน</button>` : '';
   return `<div class="sect">
     <h3><span>${esc(secLabel(sec))}${q ? ` <span class="tag">${esc(q)}</span>` : ''}</span><span class="toolbar">${priceHint}<span class="small" title="ราคาตาม Qualification (แก้ที่ ข้อมูลหลัก › ราคาค่าเรียน)">บาท/ชม. <b>${fmt(sec.rate)}</b></span><button class="btn ghost sm" data-act="sec-del" data-i="${si}">เอาออก</button></span></h3>
@@ -190,7 +191,7 @@ function paymentModal(invId) {
 
 // "จ่ายแล้ว": records the amount still due as received today (into the bill's account), gives a receipt number and
 // turns a draft into sent; the payment can be changed or removed in the bill editor like any other
-function markPaid(ids, fromSelection) {
+function markPaid(ids, fromSelection, onCancel) {
   const list = ids.map(id => S.invoices.find(i => i.id === id)).filter(i => i && invDue(i) > 0.005);
   if (!list.length) return toast('บิลที่เลือกจ่ายครบแล้ว');
   const total = sum(list, invDue), today = todayISO();
@@ -209,7 +210,41 @@ function markPaid(ids, fromSelection) {
     if (fromSelection && ok === list.length) INV_SEL.clear();
     closeModal(); render();
     toast(ok === list.length ? `บันทึกว่าจ่ายแล้ว ${ok} ใบ รวม ${baht(total)}` : `บันทึกได้ ${ok} จาก ${list.length} ใบ กดอีกครั้งสำหรับที่เหลือ`, 5000);
-  });
+  }, onCancel);
+}
+// the ticks of the monthly bills page; "รับเงิน" goes through markPaid (and back through unmarkPaid)
+async function setTick(id, key, on) {
+  const inv = S.invoices.find(i => i.id === id); if (!inv) return;
+  const back = () => { closeModal(); render(); };
+  if (!S.canWrite) { toast(writeErrorText({ code: 'permission_denied' })); return render(); }
+  if (key === 'paid') return on ? markPaid([id], false, back) : unmarkPaid(inv);
+  const d = JSON.parse(JSON.stringify(inv)), mark = { at: new Date().toISOString(), by: ME.id || null };
+  if (key === 'reviewed') { if (on) d.reviewed = mark; else delete d.reviewed; }
+  else if (key === 'sent') {
+    if (on) { d.status = 'sent'; d.invoiceSent = mark; }
+    else if ((d.payments || []).length) { toast('บิลนี้รับเงินแล้ว ยกเลิกการส่งไม่ได้ (ยกเลิกการรับเงินก่อน)', 5000); return render(); }
+    else { d.status = 'draft'; delete d.invoiceSent; }
+  } else if (key === 'receipt') { if (on) d.receiptSent = mark; else delete d.receiptSent; }
+  try { await saveWithRetry('invoices', id, clean(d)); } catch (e) { render(); }
+}
+function unmarkPaid(inv) {
+  const mine = (inv.payments || []).filter(p => p.note === 'กดว่าจ่ายแล้ว');
+  if (!mine.length) { toast('การรับเงินของบิลนี้บันทึกจากสลิปหรือหน้ารับเงิน แก้หรือลบได้ที่ปุ่มแก้ไขของบิล', 6000); return render(); }
+  confirmBox(`ยกเลิกการรับเงิน <b>${esc(baht(sum(mine, p => +p.amount || 0)))}</b> ของ ${esc(inv.number)}?<span class="muted small" style="display:block;margin-top:8px">ลบรายการรับเงินที่บันทึกจากการติ๊ก ${mine.length} รายการ เลขใบเสร็จยังเก็บไว้</span>`, 'ยกเลิกการรับเงิน', async () => {
+    const d = JSON.parse(JSON.stringify(inv)); d.payments = d.payments.filter(p => p.note !== 'กดว่าจ่ายแล้ว'); delete d.receiptSent;
+    await saveWithRetry('invoices', inv.id, clean(d)); closeModal(); render(); toast(`ยกเลิกการรับเงินของ ${inv.number} แล้ว`);
+  }, () => { closeModal(); render(); });
+}
+async function tickSelected(key) {
+  const list = invSelected(S.ui.month).filter(i => key === 'reviewed' ? !i.reviewed : key === 'sent' ? i.status === 'draft' : payState(i) === 'paid' && i.status !== 'draft' && !i.receiptSent);
+  if (!list.length) return;
+  const mark = { at: new Date().toISOString(), by: ME.id || null }; let n = 0;
+  for (const inv of list) {
+    const d = JSON.parse(JSON.stringify(inv));
+    if (key === 'reviewed') d.reviewed = mark; else if (key === 'sent') { d.status = 'sent'; d.invoiceSent = mark; } else d.receiptSent = mark;
+    try { await saveWithRetry('invoices', inv.id, clean(d)); n++; } catch (e) { break; }
+  }
+  toast(`${{ reviewed: 'ตรวจบิลแล้ว', sent: 'ส่งบิลแล้ว', receipt: 'ส่งใบเสร็จแล้ว' }[key]} ${n} ใบ`); render();
 }
 
 /* ================= batch: bills for a whole month ================= */
@@ -470,7 +505,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal-
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act, id = el.dataset.id, v = el.dataset.v;
-  const writes = ['inv-new', 'inv-edit', 'pay-new', 'inv-paid', 'inv-paid-sel', 'batch-open', 'cls-add', 'cls-edit', 'save-school', 'save-pricing', 'teacher-edit', 'account-edit', 'student-edit', 'imp-run'];
+  const writes = ['inv-new', 'inv-edit', 'pay-new', 'inv-paid', 'inv-paid-sel', 'tick-sel', 'wipe-bills', 'batch-open', 'cls-add', 'cls-edit', 'save-school', 'save-pricing', 'teacher-edit', 'account-edit', 'student-edit', 'imp-run'];
   if (writes.includes(act) && !S.canWrite) return toast('บัญชีนี้ดูได้อย่างเดียว');
   const d = ED && ED.d;
   switch (act) {
@@ -501,6 +536,7 @@ document.addEventListener('click', async e => {
     case 'pay-new': paymentModal(id); break;
     case 'inv-paid': markPaid([id]); break;
     case 'inv-paid-sel': markPaid(invSelected(v).map(i => i.id), true); break;
+    case 'tick-sel': tickSelected(v); break;
     case 'inv-sel-clear': INV_SEL.clear(); $$('.inv-sel').forEach(c => { c.checked = false; c.closest('tr').classList.remove('picked'); }); updateInvBulk(); break;
     case 'batch-open': batchModal(v); break;
     case 'cls-add': classModal(v); break;

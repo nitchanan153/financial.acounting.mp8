@@ -6,6 +6,8 @@ const PL_HEAD = {
   month: /^(month|เดือน)$/, sid: /^(student\s*(id|code|no\.?)|id|รหัส(นักเรียน)?)$/, name: /^(student(\s*name)?|name|nick\s*name|นักเรียน|ชื่อ(นักเรียน|เล่น)?)$/, year: /^(year|grade|level|year\s*\/\s*grade|ชั้น|ชั้นปี|ระดับชั้น)$/, subject: /^(subjects?|course|วิชา|รายวิชา)$/,
   teacher: /^(teacher|tutor|kru|ครู|ผู้สอน)/, classes: /^classes$/, taught: /^hours?\s*taught/, late: /^late\s*cancel/,
   cancelled: /^cancel+ed\s*(in\s*time|with\s*notice)/, pending: /^hours?\s*not\s*(yet\s*)?completed/, booked: /^hours?\s*booked/,
+  // used by bills from the timetable (billsfile.js)
+  price: /^(price|rate)\s*(per\s*hour|\/\s*h)|^ราคา(ต่อ)?\s*ชม/, credit: /^credit\s*from\s*(the\s*)?previous/, amount: /^amount\s*paid/, paidHours: /^hours?\s*paid\s*for/,
 };
 const plNum = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(n) ? n : 0; };
 // "Alex (Al)", "Ben Y11", "Cara G10" -> the name itself
@@ -91,6 +93,7 @@ function parsePlanner(grid) {
       i: rows.length, line: hi + n + 2, month, sid: String(get(r, 'sid')).trim(), name: String(get(r, 'name')).trim(),
       year: String(get(r, 'year')).trim() ? normYear(get(r, 'year')) : '', subject: subjName(subject), teacher: String(get(r, 'teacher')).trim(),
       classes: plNum(get(r, 'classes')), taught: plNum(get(r, 'taught')), late: plNum(get(r, 'late')), cancelled: plNum(get(r, 'cancelled')), pending: plNum(get(r, 'pending')),
+      price: plNum(get(r, 'price')), creditH: plNum(get(r, 'credit')), amount: col.amount !== undefined && String(get(r, 'amount')).trim() !== '' ? plNum(get(r, 'amount')) : null,
     };
     x.booked = col.booked !== undefined ? plNum(get(r, 'booked')) : r4(x.taught + x.late + x.pending + x.cancelled);
     x.sid ||= 'name:' + plKey(x.name) + (x.year ? '_' + x.year : '');

@@ -7,7 +7,7 @@ const MV = { busy: '', progress: '', result: null, error: '', file: null, fileNa
 const MV_LABEL = { settings: 'ตั้งค่า (ข้อมูลโรงเรียน ราคา การจับคู่)', teachers: 'ครู', accounts: 'บัญชีรับเงิน', students: 'นักเรียน', courses: 'วิชาของนักเรียน', invoices: 'บิล', usage: 'ตารางเรียน (เดือน)', people: 'ชื่อผู้ใช้ (ผู้เช็ค/ผู้แก้)', slips: 'รูปสลิป' };
 function isOwnerAccount() { return MP_CLOUD ? MP_CLOUD.role === 'owner' : ME.id === OWNER_ID; }
 function moveTabs() {
-  if (!MP_CLOUD) return S.mode === 'db' ? [['move', 'ย้ายไปเว็บไซต์']] : [];
+  if (!MP_CLOUD) return S.mode === 'db' ? [['move', 'สำรอง / ล้างข้อมูล']] : [];
   return MP_CLOUD.role === 'owner' ? [['users', 'ผู้ใช้งาน'], ['move', 'นำเข้าจาก claude.ai']] : [];
 }
 function acctHTML() {
@@ -112,7 +112,7 @@ MASTER.move = function () {
       <div><button class="btn primary" data-act="mv-export" ${MV.busy ? 'disabled' : ''}>ดาวน์โหลดข้อมูลทั้งหมด (.json)</button></div>
       ${mvStatus()}
       ${r ? `<div class="banner info">ดาวน์โหลด ${esc(r.name)} แล้ว: ${Object.entries(r.counts).map(([k, n]) => `${esc(MV_LABEL[k] || k)} ${n}`).join(' · ')}${r.missing.length ? `<br>เปิดรูปสลิปไม่ได้ ${r.missing.length} รูป (บิลยังมีรายการชำระครบ แต่จะไม่มีรูป)` : ''}</div>` : ''}
-    </div>`;
+    </div>${wipeCardHTML()}`;
   }
   const b = MV.file, r = MV.result && MV.result.kind === 'import' ? MV.result : null;
   const fileN = c => c === 'people' ? Object.keys(b.people || {}).length : c === 'slips' ? Object.keys(b.slips || {}).length : Object.keys(b.docs[c] || {}).length;

@@ -214,10 +214,14 @@ const noQualCourses = () => S.courses.filter(c => c.active !== false && !courseQ
 // Draft bills always charge each course's current qualification price (sent bills keep the price they went out with).
 // Brings the drafts in memory up to date and remembers which ones now differ from the database.
 const DIRTY_DRAFTS = new Set();
+// Bills made from the timetable file (billsfile.js) keep the file's price per hour and its credit from last month:
+// the app does not re-price them, re-carry them, or count an older balance into them.
+const fromTimetable = inv => !!inv && inv.src === 'timetable';
+let WIPING = false; // while bills are being cleared, nothing may write a draft back
 function syncDraftRates() {
-  if (!['db', 'local'].includes(S.mode)) return; // prices are only known once settings and courses have loaded
+  if (!['db', 'local'].includes(S.mode) || WIPING) return; // prices are only known once settings and courses have loaded
   for (const inv of S.invoices) {
-    if (inv.status !== 'draft') continue;
+    if (inv.status !== 'draft' || fromTimetable(inv)) continue;
     let ch = false;
     for (const sec of inv.sections || []) {
       const c = courseById(sec.courseId), q = c && courseQual(c); if (!q) continue;
@@ -232,6 +236,7 @@ let _persistT = null;
 function schedulePersistDrafts() {
   clearTimeout(_persistT);
   _persistT = setTimeout(async () => {
+    if (WIPING) return DIRTY_DRAFTS.clear();
     const ids = [...DIRTY_DRAFTS]; let n = 0;
     for (const id of ids) {
       if (ED && ED.kind === 'invoice' && ED.id === id) continue; // the open editor saves it
@@ -339,7 +344,9 @@ function ledgers() {
     let bal = 0; const list = [];
     for (const m of months) {
       const here = rows.filter(r => r.inv.month === m);
-      const opening = bal, adj = adjM[m] || 0;
+      // a bill from the timetable file brings its own credit from last month: that is this month's opening balance
+      const tt = here.filter(r => fromTimetable(r.inv));
+      const opening = tt.length ? Math.round(sum(tt, r => +r.sec.carry || 0)) : bal, adj = adjM[m] || 0;
       let paid = 0, charged = 0, chargedHrs = 0, extra = 0;
       const u = um[m] || null;
       for (const { inv, sec } of here) { const sh = secShare(inv, sec); paid += sh.paidShare; extra += sh.extraShare; if (!u) { charged += secCharged(sec); chargedHrs += chargedHours(sec); } }
@@ -354,7 +361,7 @@ function ledgers() {
   return (_ledger = out);
 }
 // Drafts whose carried balance no longer matches last month's closing (sent bills keep theirs on purpose)
-const staleDrafts = month => S.invoices.filter(i => i.month === month && i.status === 'draft' && (i.sections || []).some(x => Math.abs(balanceBefore(x.courseId, i.month) - (+x.carry || 0)) > 0.5));
+const staleDrafts = month => S.invoices.filter(i => i.month === month && i.status === 'draft' && !fromTimetable(i) && (i.sections || []).some(x => Math.abs(balanceBefore(x.courseId, i.month) - (+x.carry || 0)) > 0.5));
 async function refreshDraftCarries(month) {
   const list = staleDrafts(month); let n = 0;
   for (const inv of list) {
