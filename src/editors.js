@@ -378,7 +378,7 @@ function renderStudent() {
   const { s, courses } = ED, board = s.board, quals = pricing()[board] || [];
   const f = (k, l, extra = '') => `<label class="f">${l}<input class="input" data-sf="${k}" value="${esc(s[k] ?? '')}" ${extra}></label>`;
   const years = uniq((BOARD_YEARS[board] || []).concat(s.year ? [s.year] : []));
-  const rateCell = c => { const q = qualById(c.qualId); return q ? `<b>${fmt(q.price)}</b>` : '<span class="warn-t small">เลือก Qualification</span>'; };
+  const rateCell = c => { if (fileRate(c)) return `<b>${fmt(fileRate(c))}</b><div class="muted small" title="${esc(c.fileRate.file || '')}">จากไฟล์ ${esc(thMonthLong(c.fileRate.month || ''))}</div>`; const q = qualById(c.qualId); return q ? `<b>${fmt(q.price)}</b>` : '<span class="warn-t small">เลือก Qualification</span>'; };
   openModal(`${modalHead(ED.id ? `แก้ไข ${esc(s.name)}` : 'เพิ่มนักเรียน')}
   <div class="modal-b"><div class="grid3">${f('name', 'ชื่อนักเรียน')}
     <label class="f">Exam board<select class="input" data-sf="board">${Object.entries(BOARDS).map(([k, l]) => opt(k, l, k === board)).join('')}</select></label>

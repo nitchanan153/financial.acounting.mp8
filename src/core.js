@@ -209,8 +209,11 @@ const wholeBaht = r => +r > 0 && Math.abs(+r - Math.round(+r)) < 0.005;
 // its hours (not whole baht, e.g. 14,150 / 9.5 = 1,489.47); then the qualification price.
 // Whatever the parent paid above that stays as credit and comes off the next bill at the end.
 function realRate(c, r) { if (wholeBaht(r)) return +r; const cr = courseRate(c); if (wholeBaht(cr)) return cr; return +r || cr; }
-function courseRate(c, p) { const q = courseQual(c, p); return q ? +q.price || 0 : 0; }
-const noQualCourses = () => S.courses.filter(c => c.active !== false && !courseQual(c));
+// the price of a course is the one in the latest timetable file that priced it (Price per hour); the Qualification
+// table (ข้อมูลหลัก › ราคาค่าเรียน) is only for courses no file has priced yet
+const fileRate = c => c && c.fileRate && +c.fileRate.rate > 0 ? +c.fileRate.rate : 0;
+function courseRate(c, p) { const f = fileRate(c); if (f) return f; const q = courseQual(c, p); return q ? +q.price || 0 : 0; }
+const noQualCourses = () => S.courses.filter(c => c.active !== false && !courseQual(c) && !fileRate(c));
 // Draft bills always charge each course's current qualification price (sent bills keep the price they went out with).
 // Brings the drafts in memory up to date and remembers which ones now differ from the database.
 const DIRTY_DRAFTS = new Set();

@@ -207,7 +207,7 @@ function viewInvoices() {
   if (INV_SEL_MONTH !== sel) { INV_SEL.clear(); INV_SEL_MONTH = sel; }
   return `
   <div class="page-head"><div><h1>บิลค่าเรียนรายเดือน</h1><p>ผู้ปกครองจ่ายค่าเรียนล่วงหน้าของเดือนถัดไป เครดิตจากคลาสที่ยกเลิกในเดือนก่อนจะถูกหักเป็นส่วนลดให้อัตโนมัติ</p></div>
-    <div class="toolbar"><label class="btn primary ${S.canWrite ? '' : 'disabled'}" title="ไฟล์ student-bills-YYYY-MM-summary.csv จากตารางเรียน: บิลละ 1 ใบต่อนักเรียน ตามชั่วโมงที่จอง">${I.upload}สร้างบิลจากตารางเรียน<input type="file" id="bl-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv" hidden ${S.canWrite ? '' : 'disabled'}></label><button class="btn" data-act="inv-new" data-v="${sel}">${I.plus}บิลใหม่</button></div></div>
+    <div class="toolbar"><label class="btn primary ${S.canWrite ? '' : 'disabled'}" title="ไฟล์ student-bills-YYYY-MM-summary.csv จากตารางเรียน: บิลละ 1 ใบต่อนักเรียน ตามชั่วโมงที่จอง">${I.upload}สร้างบิลจากตารางเรียน<input type="file" id="bl-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv" hidden ${S.canWrite ? '' : 'disabled'}></label><button class="btn" data-act="inv-new" data-v="${sel}">${I.plus}บิลใหม่</button>${wipeBtnHTML()}</div></div>
   <div id="bl-box">${blHTML()}</div>
   ${monthChips('dash-month', sel, uniq(invMonths().concat([nextBillingMonth()])).sort())}
   <div class="card card-b" style="display:flex;flex-direction:column;gap:10px">
@@ -264,7 +264,7 @@ function checkCell(inv) {
 }
 function afterInvoices() {
   const q = $('#inv-q'); if (q) q.addEventListener('input', e => { S.ui.invQ = e.target.value; $('#inv-table').innerHTML = invTable(S.ui.month); updateInvBulk(); });
-  const f = $('#bl-file'); if (f) f.addEventListener('change', e => { const x = e.target.files[0]; e.target.value = ''; if (x) blPick(x); });
+  const f = $('#bl-file'); if (f) f.addEventListener('change', e => { const x = e.target.files[0]; e.target.value = ''; if (x) blStart(x); });
   const box = $('#main'); if (!box) return;
   if (!box.dataset.invSel) box.dataset.invSel = '1', box.addEventListener('change', e => { // #main stays; bind once
     if (route() !== 'invoices') return;
@@ -410,9 +410,9 @@ const MASTER = {
   },
   pricing() {
     const p = pricing(), rows = FD.pricing && FD.pricing.rows;
-    const used = {}; for (const c of S.courses) if (c.active !== false) { const q = courseQualId(c); if (q) used[q] = (used[q] || 0) + 1; }
-    const nq = noQualCourses().length;
-    return `<div id="pricing-bar">${pricingBarHTML()}</div><div class="card card-b" style="display:flex;flex-direction:column;gap:6px"><div class="muted">ทุกวิชาเลือก Qualification แล้วราคาต่อชั่วโมงตามตารางนี้ (ไม่มีราคาแยกรายวิชา) ชั้นปีในตารางใช้เลือก Qualification ให้อัตโนมัติ (เขียนเป็นช่วงได้ เช่น Yr1-Yr8)</div>
+    const used = {}; for (const c of S.courses) if (c.active !== false && !fileRate(c)) { const q = courseQualId(c); if (q) used[q] = (used[q] || 0) + 1; }
+    const nq = noQualCourses().length, nf = S.courses.filter(c => c.active !== false && fileRate(c)).length;
+    return `<div id="pricing-bar">${pricingBarHTML()}</div><div class="card card-b" style="display:flex;flex-direction:column;gap:6px"><div class="banner info" style="margin:0"><b>ราคาในบิลมาจากไฟล์ตารางเรียน</b> (คอลัมน์ Price per hour) ทุกครั้งที่สร้างบิลจากไฟล์ ราคาของวิชานั้นเปลี่ยนตามไฟล์ล่าสุดเอง${nf ? ` · ตอนนี้ ${nf} วิชาใช้ราคาจากไฟล์` : ''} · ตารางด้านล่างใช้เฉพาะวิชาที่ยังไม่เคยมีราคาในไฟล์ (และบอกระดับ LEVEL ในใบแจ้งหนี้)</div><div class="muted">ชั้นปีในตารางใช้เลือก Qualification ให้อัตโนมัติ (เขียนเป็นช่วงได้ เช่น Yr1-Yr8)</div>
       <div class="muted small">แก้ราคาแล้วกดบันทึก: วิชาที่ใช้ Qualification นั้นและบิลร่างทุกใบเปลี่ยนตามทันที บิลที่ส่งไปแล้วไม่เปลี่ยน · ย้ายชั้นปีไป Qualification อื่น: วิชาที่ระบบเลือกให้ตามชั้นปีย้ายตามด้วย${nq ? ` · <span class="warn-t">มี ${nq} วิชาที่ยังไม่ได้เลือก Qualification</span>` : ''}</div></div>
       <div id="pricing-form" style="display:flex;flex-direction:column;gap:14px">${Object.entries(BOARDS).map(([b, label]) => `<div class="card"><div class="card-h"><h2>${esc(label)}</h2><button class="btn ghost sm" data-act="price-add" data-v="${b}">${I.plus}เพิ่ม Qualification</button></div><div class="card-b tbl-wrap">
         <table class="t"><thead><tr><th>Qualification</th><th>ชั้นปีที่เลือกให้อัตโนมัติ</th><th class="n">บาท / ชม.</th><th class="n">วิชาที่ใช้</th><th></th></tr></thead>
@@ -450,7 +450,7 @@ function studentTable() {
   if (!list.length) return '<div class="empty">ไม่พบนักเรียน</div>';
   return `<table class="t"><thead><tr><th>ชื่อ</th><th>ชั้นปี</th><th>Board / โรงเรียน</th><th>วิชาที่เรียน</th><th class="n">ยอดคงเหลือ</th><th></th></tr></thead><tbody>
   ${list.map(s => { const cs = coursesOf(s.id); const b = sum(cs, c => balanceNow(c.id)); return `<tr><td><b>${esc(stuLabel(s))}</b>${s.parentName ? `<div class="muted small">${esc(s.parentName)}</div>` : ''}</td><td>${esc(s.year)}</td><td class="small">${esc([BOARDS[stuBoard(s)], s.school].filter(Boolean).join(' · '))}</td>
-    <td>${cs.map(c => `<span class="tag" ${c.active === false ? 'style="opacity:.5"' : ''}>${esc(c.subject)} · ${esc(tName(c.teacherId).replace(/^Kru\s*/, ''))}${qualName(c) ? ' · ' + esc(qualName(c)) + ' ' + fmt(courseRate(c)) : ' · <span class="warn-t">ยังไม่เลือก Qualification</span>'}</span>`).join('')}</td>
+    <td>${cs.map(c => `<span class="tag" ${c.active === false ? 'style="opacity:.5"' : ''}>${esc(c.subject)} · ${esc(tName(c.teacherId).replace(/^Kru\s*/, ''))}${fileRate(c) ? `${qualName(c) ? ' · ' + esc(qualName(c)) : ''} ${fmt(fileRate(c))} <span class="muted">(ไฟล์)</span>` : qualName(c) ? ' · ' + esc(qualName(c)) + ' ' + fmt(courseRate(c)) : ' · <span class="warn-t">ยังไม่เลือก Qualification</span>'}</span>`).join('')}</td>
     <td class="n ${b < 0 ? 'neg' : ''}">${Math.abs(b) > 0.5 ? fmt(b) : '<span class="muted">–</span>'}</td><td class="n"><button class="btn ghost sm" data-act="student-edit" data-id="${esc(s.id)}">แก้ไข</button></td></tr>`; }).join('')}
   </tbody></table>`;
 }
