@@ -98,15 +98,17 @@ function statementHTML(inv, sec) {
 // for that month (ข้อมูลหลัก › นำเข้าข้อมูล, or the bills page's file button), and the hours left over, as the bill's file
 // gives them ("Credit from previous month (hours)")
 const ST_COLS = '<colgroup><col style="width:21%"><col style="width:19%"><col><col style="width:12%"></colgroup>';
-const enWeekDay = iso => toDate(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); // Mon 2 Nov
-// how the timetable file recorded each class; a class still "not completed" on a past date was not recorded yet
+const enWeekDay = iso => toDate(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); // Mon 2 Nov 2026
+const nowKey = () => { const d = new Date(); return `${isoOf(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+// a class whose time is over counts as completed unless the timetable file recorded a cancellation
+const classOver = x => !!x.date && `${x.date}T${x.end || x.start || '23:59'}` <= nowKey();
 function classLabel(x) {
   if (x.status === 'late_cancel') return 'Late cancellation (charged)';
   if (x.status === 'cancelled') return /tutor/i.test(x.note || '') ? 'Cancelled by tutor' : 'Cancelled with notice (credit kept)';
-  if (x.status === 'scheduled' || (x.date && x.date > todayISO())) return x.date && x.date > todayISO() ? 'Scheduled' : 'Booked (not yet recorded)';
-  return x.status === 'added' ? 'Attended (extra class)' : 'Attended';
+  if (!classOver(x)) return 'Scheduled';
+  return x.status === 'added' ? 'Completed (extra class)' : 'Completed';
 }
-const attended = x => x.status === 'completed' || x.status === 'added';
+const attended = x => !['late_cancel', 'cancelled'].includes(x.status) && classOver(x);
 // last month's classes for one course of a bill from the timetable (usage of that month, class by class)
 function lastMonthClasses(inv, sec) {
   const pmKey = shiftMonth(inv.month, -1), u = S.usage.find(x => (x.month || x.id) === pmKey), ur = u && u.rows ? u.rows[sec.courseId] : null;
@@ -124,13 +126,13 @@ function creditHTML(inv, sec) {
   const rows = list.map(x => `<tr class="${attended(x) ? 'went' : charged(x) ? '' : 'free'}"><td>${esc(enWeekDay(x.date))}</td><td>${x.start ? `${esc(x.start)}–${esc(x.end)}` : ''}</td><td>${classLabel(x)}</td><td class="n">${charged(x) ? hr1(x.hours) : '—'}</td></tr>`);
   if (ur && !list.length) { // only totals for that month (summary file, no dates)
     const line = (l, st, v) => +v > 0.0001 ? `<tr><td colspan="2">${l}</td><td>${st}</td><td class="n">${hr1(v)}</td></tr>` : '';
-    rows.push(line('Classes taught', 'Attended', ur.taught), line('Late cancellations', 'Late cancellation (charged)', ur.late), line('Other booked classes', 'Booked (not yet recorded)', ur.pending));
+    rows.push(line('Classes taught', 'Completed', ur.taught), line('Late cancellations', 'Late cancellation (charged)', ur.late), line('Other booked classes', 'Completed', ur.pending));
     if (+ur.cancelled > 0.0001) rows.push(`<tr class="free"><td colspan="2">Cancelled with notice (${hrWord(ur.cancelled)})</td><td>Cancelled with notice (credit kept)</td><td class="n">—</td></tr>`);
   }
   const used = ur ? r2(list.length ? sum(list.filter(charged), x => +x.hours || 0) : (+ur.taught || 0) + (+ur.late || 0) + (+ur.pending || 0)) : 0;
   const wentH = r2(sum(went, x => +x.hours || 0));
   return `<div class="d-cap act">${esc(pm)} ${ur ? 'Attendance &amp; Remaining Hours' : 'Remaining Hours'}</div>
-  ${list.length ? `<div class="d-went"><b>Attended in ${esc(pm)}:</b> ${went.length ? `${went.map(x => esc(enWeekDay(x.date))).join(', ')} <span>(${went.length} ${went.length === 1 ? 'class' : 'classes'}, ${hrWord(wentH)})</span>` : 'no classes attended'}</div>` : ''}
+  ${list.length ? `<div class="d-went"><b>Completed in ${esc(pm)}:</b> ${went.length ? `${went.map(x => esc(toDate(x.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' }))).join(', ')} ${esc(toDate(pmKey + '-01').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }))} <span>(${went.length} ${went.length === 1 ? 'class' : 'classes'}, ${hrWord(wentH)})</span>` : 'no classes completed'}</div>` : ''}
   <table class="d-t sm act">${ST_COLS}${ur ? `<thead><tr><th>Date</th><th>Time</th><th>Status</th><th class="n">Hours</th></tr></thead><tbody>${rows.join('') || `<tr class="free"><td colspan="4">No classes booked in ${esc(pm)}</td></tr>`}</tbody>` : ''}
     <tfoot>${ur ? `<tr class="tot"><td colspan="3">Total Hours Used in ${esc(pm)}</td><td class="n">${hr1(used)}</td></tr>` : ''}
     <tr class="tot rem"><td colspan="3">Hours Remaining, carried forward to ${esc(nm)}<div class="sub">${c > 0 ? `${h ? `${hrWord(h)} × ${en(sec.rate)} = ` : ''}${en(c)} THB, deducted from this subject’s ${esc(nm)} tuition` : 'No unused hours from ' + esc(pm)}</div></td><td class="n">${c > 0 ? (h ? hr1(h) : '—') : '0.0'}</td></tr></tfoot></table>
@@ -243,8 +245,8 @@ function attendedText(inv, sec, lang) {
   if (!fromTimetable(inv)) return '';
   const { pmKey, list, went } = lastMonthClasses(inv, sec); if (!list.length) return '';
   const hrs = r2(sum(went, x => +x.hours || 0));
-  if (lang === 'en') return `\n   Attended in ${enMonth(pmKey)}: ${went.length ? `${went.map(x => toDate(x.date).getDate()).join(', ')} ${toDate(pmKey + '-01').toLocaleDateString('en-GB', { month: 'short' })} (${hrWord(hrs)})` : 'none'}`;
-  return `\n   เรียนเดือน${thMonthLong(pmKey).split(' ')[0]}: ${went.length ? `${went.map(x => toDate(x.date).getDate()).join(', ')} ${toDate(pmKey + '-01').toLocaleDateString('th-TH', { month: 'short' })} (${went.length} ครั้ง ${fmt(hrs)} ชม.)` : 'ไม่มีคลาสที่เรียน'}`;
+  if (lang === 'en') return `\n   Completed in ${enMonth(pmKey)}: ${went.length ? `${went.map(x => toDate(x.date).getDate()).join(', ')} ${toDate(pmKey + '-01').toLocaleDateString('en-GB', { month: 'short' })} (${hrWord(hrs)})` : 'none'}`;
+  return `\n   เรียนแล้วเดือน${thMonthLong(pmKey).split(' ')[0]}: ${went.length ? `${went.map(x => toDate(x.date).getDate()).join(', ')} ${toDate(pmKey + '-01').toLocaleDateString('th-TH', { month: 'short' })} (${went.length} ครั้ง ${fmt(hrs)} ชม.)` : 'ไม่มีคลาสที่เรียน'}`;
 }
 function docText(lang) {
   const inv = docInv(), s = studentById(inv.studentId) || {}, acc = accountById(inv.payToAccountId), school = S.settings.schoolName || 'Morpheus Academy', total = invTotal(inv);
