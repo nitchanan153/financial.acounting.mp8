@@ -418,3 +418,5 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .linkbtn.doc-link{text-decoration:none;color:inherit;text-align:left}
 .linkbtn.doc-link:hover b,.linkbtn.doc-link.small:hover{text-decoration:underline;color:var(--accent)}
 .linkbtn.doc-link.small{color:var(--ink-3);font-size:12px}
+.btn.ghost.del-btn{color:var(--bad)}
+.btn.ghost.del-btn:hover{background:color-mix(in srgb,var(--bad) 10%,transparent)}

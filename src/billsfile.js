@@ -286,3 +286,37 @@ document.addEventListener('click', async e => {
   el.disabled = false; el.textContent = 'ดาวน์โหลดสำรองเป็นไฟล์ด้วย';
   toast(MV.result ? `ดาวน์โหลด ${MV.result.name} แล้ว` : MV.error ? 'ดาวน์โหลดไม่สำเร็จ: ' + MV.error : 'ยังไม่ได้ดาวน์โหลด', 5000);
 });
+
+/* ================= delete bills: one (row, bill editor) or the selected ones =================
+   On claude.ai the deleted bills are kept in "archive" first (del-<time>), as the clear-all does. */
+function deleteBills(ids, back) {
+  if (!S.canWrite) return toast(writeErrorText({ code: 'permission_denied' }));
+  const list = ids.map(id => S.invoices.find(i => i.id === id)).filter(Boolean); if (!list.length) return;
+  const paid = list.filter(i => (i.payments || []).length), many = list.length > 1;
+  const rows = list.slice(0, 8).map(i => `<li>${esc(i.number)} · ${esc(stuLabel(studentById(i.studentId)) || '')} · ${esc(thMonthLong(i.month))} · ${esc(baht(invTotal(i)))}</li>`).join('');
+  confirmBox(`ลบบิล <b>${list.length}</b> ใบ?<ul class="small" style="margin:8px 0 0;padding-left:18px">${rows}${list.length > 8 ? `<li>และอีก ${list.length - 8} ใบ</li>` : ''}</ul>
+    ${paid.length ? `<span class="warn-t" style="display:block;margin-top:8px">${many ? `${paid.length} ใบมี` : 'บิลนี้มี'}การรับเงินแล้ว รวม ${esc(baht(sum(paid, invPaid)))} การรับเงินและเลขใบเสร็จในบิลจะถูกลบไปด้วย</span>` : ''}
+    <span class="muted small" style="display:block;margin-top:8px">${MP_CLOUD ? '' : 'เก็บสำรองไว้ในแอปก่อนลบ (กู้คืนได้) · '}เครดิต/ยอดยกมาของเดือนถัดไปคำนวณใหม่ตามบิลที่เหลือ</span>`,
+    many ? `ลบ ${list.length} ใบ` : 'ลบบิล', () => deleteBillsRun(list), back);
+}
+async function deleteBillsRun(list) {
+  const at = new Date().toISOString(), tag = at.slice(0, 19).replace(/[-:T]/g, ''), box = $('#cf-ok');
+  if (!MP_CLOUD && DB) {
+    const items = list.map(i => { const raw = RAW.invoices && RAW.invoices.docs.find(d => d.id === i.id); const d = raw ? raw.data() : (() => { const x = JSON.parse(JSON.stringify(i)); delete x.id; return x; })(); return { c: 'invoices', id: i.id, d }; });
+    try { for (let k = 0; k * 150 < items.length; k++) await saveWithRetry('archive', `del-${tag}-${k + 1}`, { at, by: ME.id || null, reason: 'ลบบิล', items: items.slice(k * 150, k * 150 + 150) }); }
+    catch (e) { toast('เก็บสำรองไม่สำเร็จ ยังไม่ได้ลบ: ' + writeErrorText(e), 8000); closeModal(); render(); return; }
+  }
+  const gone = new Set(list.map(i => i.id)); let n = 0;
+  WIPING = true; gone.forEach(id => DIRTY_DRAFTS.delete(id));
+  try { for (const i of list) { await (DB ? delWithRetry('invoices', i.id) : store.del('invoices', i.id)); n++; if (box && list.length > 5) box.textContent = `ลบแล้ว ${n}/${list.length}…`; } }
+  catch (e) { WIPING = false; handleWriteError(e); toast(`ลบได้ ${n} จาก ${list.length} ใบ ลองอีกครั้ง`, 8000); closeModal(); render(); return; }
+  for (let k = 0; k < 40 && S.invoices.some(i => gone.has(i.id)); k++) await sleep(250);
+  S.invoices = S.invoices.filter(i => !gone.has(i.id));
+  WIPING = false; gone.forEach(id => INV_SEL.delete(id)); closeModal();
+  toast(n === 1 ? `ลบบิล ${list[0].number} แล้ว` : `ลบบิล ${n} ใบแล้ว`); render();
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act="inv-del-row"], [data-act="inv-del-sel"]'); if (!el) return;
+  if (el.dataset.act === 'inv-del-row') deleteBills([el.dataset.id]);
+  else deleteBills(invSelected(S.ui.month).map(i => i.id));
+});

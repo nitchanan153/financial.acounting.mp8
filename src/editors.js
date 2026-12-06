@@ -521,7 +521,7 @@ document.addEventListener('click', async e => {
     case 'inv-edit': invoiceEditor(id); break;
     case 'inv-st': d.status = v; if (v === 'draft') applyDraftPrices(d); rerenderInvoice(); break;
     case 'inv-save': saveInvoice(); break;
-    case 'inv-del': { const iid = ED.id, back = ED; confirmBox(`ลบบิล ${esc(d.number)} ถาวร? ยอดเครดิตของเดือนถัดไปจะคำนวณใหม่`, 'ลบบิล', async () => { await store.del('invoices', iid); closeModal(); toast('ลบบิลแล้ว'); }, () => { ED = back; openModal(invoiceHTML(), 'wide'); bindInvoice(); }); break; }
+    case 'inv-del': { const iid = ED.id, back = ED; deleteBills([iid], () => { ED = back; openModal(invoiceHTML(), 'wide'); bindInvoice(); }); break; }
     case 'sec-add': { const c = courseById($('#add-course').value); if (c) { d.sections.push(newSection(c, d.month)); rerenderInvoice(); } break; }
     case 'sec-del': d.sections.splice(+el.dataset.i, 1); rerenderInvoice(); break;
     case 'carry-refresh': { const sec = d.sections[+el.dataset.i]; sec.carry = balanceBefore(sec.courseId, d.month); rerenderInvoice(); break; }

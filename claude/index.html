@@ -428,6 +428,8 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .linkbtn.doc-link{text-decoration:none;color:inherit;text-align:left}
 .linkbtn.doc-link:hover b,.linkbtn.doc-link.small:hover{text-decoration:underline;color:var(--accent)}
 .linkbtn.doc-link.small{color:var(--ink-3);font-size:12px}
+.btn.ghost.del-btn{color:var(--bad)}
+.btn.ghost.del-btn:hover{background:color-mix(in srgb,var(--bad) 10%,transparent)}
 
 </style>
 </head>
@@ -1074,7 +1076,7 @@ function invTable(month) {
     <td class="n"><b>${fmt(invTotal(i))}</b></td><td class="n">${invPaid(i) ? fmt(invPaid(i)) : '<span class="muted">–</span>'}</td>
     <td>${statePill(st)}${['sent', 'overdue'].includes(st) && i.dueDate ? `<div class="muted small">ครบ ${thDate(i.dueDate)}</div>` : ''}</td>
     ${tickCells(i, st)}
-    <td class="n" style="white-space:nowrap">${st !== 'paid' && st !== 'draft' && invPaid(i) > 0.005 ? `<button class="btn ghost sm" data-act="pay-new" data-id="${esc(i.id)}" title="บันทึกเงินที่รับเพิ่ม (จ่ายบางส่วน)">รับเงิน</button>` : ''}<button class="btn ghost sm" data-act="inv-edit" data-id="${esc(i.id)}">แก้ไข</button></td></tr>`; }).join('')}
+    <td class="n" style="white-space:nowrap">${st !== 'paid' && st !== 'draft' && invPaid(i) > 0.005 ? `<button class="btn ghost sm" data-act="pay-new" data-id="${esc(i.id)}" title="บันทึกเงินที่รับเพิ่ม (จ่ายบางส่วน)">รับเงิน</button>` : ''}<button class="btn ghost sm" data-act="inv-edit" data-id="${esc(i.id)}">แก้ไข</button>${S.canWrite ? `<button class="btn ghost sm del-btn" data-act="inv-del-row" data-id="${esc(i.id)}" title="ลบบิล ${esc(i.number)}" aria-label="ลบบิล ${esc(i.number)}">ลบ</button>` : ''}</td></tr>`; }).join('')}
   </tbody><tfoot><tr><td colspan="3">${list.length} บิล</td><td>${fmt(sum(list, invHours))} ชม.</td><td class="n">${fmt(sum(list, invSub))}</td><td class="n">${fmt(sum(list, i => invExtras(i) - invCarry(i)))}</td><td class="n">${fmt(sum(list, invTotal))}</td><td class="n">${fmt(sum(list, invPaid))}</td><td></td><td class="tick">${list.filter(i => i.reviewed).length}</td><td class="tick">${list.filter(i => i.status !== 'draft').length}</td><td class="tick">${list.filter(i => payState(i) === 'paid' && i.status !== 'draft').length}</td><td class="tick">${list.filter(i => i.receiptSent).length}</td><td></td></tr></tfoot></table>`;
 }
 // ตรวจบิล · ส่งบิล · รับเงิน · ส่งใบเสร็จ: who ticked and when is kept on the bill
@@ -1134,7 +1136,7 @@ function invBulkHTML(month) {
   const due = sel.filter(i => invDue(i) > 0.005);
   return `<div class="bulk-bar">${allBox}<span>เลือก <b>${sel.length}</b> ใบ${due.length ? ` · ยังค้าง ${due.length} ใบ รวม <b>${baht(sum(due, invDue))}</b>` : ' · จ่ายครบทุกใบแล้ว'}</span>
     <div class="r">${[['reviewed', 'ตรวจบิลแล้ว', sel.filter(i => !i.reviewed).length], ['sent', 'ส่งบิลแล้ว', sel.filter(i => i.status === 'draft').length], ['receipt', 'ส่งใบเสร็จแล้ว', sel.filter(i => payState(i) === 'paid' && i.status !== 'draft' && !i.receiptSent).length]]
-      .filter(x => x[2]).map(([k, l, n]) => `<button class="btn sm" data-act="tick-sel" data-v="${k}">${I.check}${l} (${n})</button>`).join('')}${due.length ? `<button class="btn primary sm" data-act="inv-paid-sel" data-v="${esc(month)}">${I.check}รับเงินแล้ว (${due.length} ใบ)</button>` : ''}<button class="btn ghost sm" data-act="inv-sel-clear">ล้างที่เลือก</button></div></div>`;
+      .filter(x => x[2]).map(([k, l, n]) => `<button class="btn sm" data-act="tick-sel" data-v="${k}">${I.check}${l} (${n})</button>`).join('')}${due.length ? `<button class="btn primary sm" data-act="inv-paid-sel" data-v="${esc(month)}">${I.check}รับเงินแล้ว (${due.length} ใบ)</button>` : ''}${S.canWrite ? `<button class="btn danger sm" data-act="inv-del-sel">ลบ ${sel.length} ใบ</button>` : ''}<button class="btn ghost sm" data-act="inv-sel-clear">ล้างที่เลือก</button></div></div>`;
 }
 function updateInvBulk() {
   const m = S.ui.month, b = $('#inv-bulk'); if (b) b.innerHTML = invBulkHTML(m);
@@ -1869,7 +1871,7 @@ document.addEventListener('click', async e => {
     case 'inv-edit': invoiceEditor(id); break;
     case 'inv-st': d.status = v; if (v === 'draft') applyDraftPrices(d); rerenderInvoice(); break;
     case 'inv-save': saveInvoice(); break;
-    case 'inv-del': { const iid = ED.id, back = ED; confirmBox(`ลบบิล ${esc(d.number)} ถาวร? ยอดเครดิตของเดือนถัดไปจะคำนวณใหม่`, 'ลบบิล', async () => { await store.del('invoices', iid); closeModal(); toast('ลบบิลแล้ว'); }, () => { ED = back; openModal(invoiceHTML(), 'wide'); bindInvoice(); }); break; }
+    case 'inv-del': { const iid = ED.id, back = ED; deleteBills([iid], () => { ED = back; openModal(invoiceHTML(), 'wide'); bindInvoice(); }); break; }
     case 'sec-add': { const c = courseById($('#add-course').value); if (c) { d.sections.push(newSection(c, d.month)); rerenderInvoice(); } break; }
     case 'sec-del': d.sections.splice(+el.dataset.i, 1); rerenderInvoice(); break;
     case 'carry-refresh': { const sec = d.sections[+el.dataset.i]; sec.carry = balanceBefore(sec.courseId, d.month); rerenderInvoice(); break; }
@@ -3581,6 +3583,40 @@ document.addEventListener('click', async e => {
   await exportAll();
   el.disabled = false; el.textContent = 'ดาวน์โหลดสำรองเป็นไฟล์ด้วย';
   toast(MV.result ? `ดาวน์โหลด ${MV.result.name} แล้ว` : MV.error ? 'ดาวน์โหลดไม่สำเร็จ: ' + MV.error : 'ยังไม่ได้ดาวน์โหลด', 5000);
+});
+
+/* ================= delete bills: one (row, bill editor) or the selected ones =================
+   On claude.ai the deleted bills are kept in "archive" first (del-<time>), as the clear-all does. */
+function deleteBills(ids, back) {
+  if (!S.canWrite) return toast(writeErrorText({ code: 'permission_denied' }));
+  const list = ids.map(id => S.invoices.find(i => i.id === id)).filter(Boolean); if (!list.length) return;
+  const paid = list.filter(i => (i.payments || []).length), many = list.length > 1;
+  const rows = list.slice(0, 8).map(i => `<li>${esc(i.number)} · ${esc(stuLabel(studentById(i.studentId)) || '')} · ${esc(thMonthLong(i.month))} · ${esc(baht(invTotal(i)))}</li>`).join('');
+  confirmBox(`ลบบิล <b>${list.length}</b> ใบ?<ul class="small" style="margin:8px 0 0;padding-left:18px">${rows}${list.length > 8 ? `<li>และอีก ${list.length - 8} ใบ</li>` : ''}</ul>
+    ${paid.length ? `<span class="warn-t" style="display:block;margin-top:8px">${many ? `${paid.length} ใบมี` : 'บิลนี้มี'}การรับเงินแล้ว รวม ${esc(baht(sum(paid, invPaid)))} การรับเงินและเลขใบเสร็จในบิลจะถูกลบไปด้วย</span>` : ''}
+    <span class="muted small" style="display:block;margin-top:8px">${MP_CLOUD ? '' : 'เก็บสำรองไว้ในแอปก่อนลบ (กู้คืนได้) · '}เครดิต/ยอดยกมาของเดือนถัดไปคำนวณใหม่ตามบิลที่เหลือ</span>`,
+    many ? `ลบ ${list.length} ใบ` : 'ลบบิล', () => deleteBillsRun(list), back);
+}
+async function deleteBillsRun(list) {
+  const at = new Date().toISOString(), tag = at.slice(0, 19).replace(/[-:T]/g, ''), box = $('#cf-ok');
+  if (!MP_CLOUD && DB) {
+    const items = list.map(i => { const raw = RAW.invoices && RAW.invoices.docs.find(d => d.id === i.id); const d = raw ? raw.data() : (() => { const x = JSON.parse(JSON.stringify(i)); delete x.id; return x; })(); return { c: 'invoices', id: i.id, d }; });
+    try { for (let k = 0; k * 150 < items.length; k++) await saveWithRetry('archive', `del-${tag}-${k + 1}`, { at, by: ME.id || null, reason: 'ลบบิล', items: items.slice(k * 150, k * 150 + 150) }); }
+    catch (e) { toast('เก็บสำรองไม่สำเร็จ ยังไม่ได้ลบ: ' + writeErrorText(e), 8000); closeModal(); render(); return; }
+  }
+  const gone = new Set(list.map(i => i.id)); let n = 0;
+  WIPING = true; gone.forEach(id => DIRTY_DRAFTS.delete(id));
+  try { for (const i of list) { await (DB ? delWithRetry('invoices', i.id) : store.del('invoices', i.id)); n++; if (box && list.length > 5) box.textContent = `ลบแล้ว ${n}/${list.length}…`; } }
+  catch (e) { WIPING = false; handleWriteError(e); toast(`ลบได้ ${n} จาก ${list.length} ใบ ลองอีกครั้ง`, 8000); closeModal(); render(); return; }
+  for (let k = 0; k < 40 && S.invoices.some(i => gone.has(i.id)); k++) await sleep(250);
+  S.invoices = S.invoices.filter(i => !gone.has(i.id));
+  WIPING = false; gone.forEach(id => INV_SEL.delete(id)); closeModal();
+  toast(n === 1 ? `ลบบิล ${list[0].number} แล้ว` : `ลบบิล ${n} ใบแล้ว`); render();
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act="inv-del-row"], [data-act="inv-del-sel"]'); if (!el) return;
+  if (el.dataset.act === 'inv-del-row') deleteBills([el.dataset.id]);
+  else deleteBills(invSelected(S.ui.month).map(i => i.id));
 });
 
 /* ================= moving to the website, and who may open it =================
