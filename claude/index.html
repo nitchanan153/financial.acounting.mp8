@@ -658,6 +658,15 @@ const DIRTY_DRAFTS = new Set();
 // Bills made from the timetable file (billsfile.js) keep the file's price per hour and its credit from last month:
 // the app does not re-price them, re-carry them, or count an older balance into them.
 const fromTimetable = inv => !!inv && inv.src === 'timetable';
+// the credit hours behind a section's carried-forward credit: the file's "Credit from previous month (hours)", or the
+// amount at the section's price when that comes to whole quarter hours (0 = not hours; an outstanding balance is not)
+function secCreditHours(sec) {
+  const c = +sec.carry || 0, rate = +sec.rate || 0;
+  if (c <= 0.5 || rate <= 0) return 0;
+  if (+sec.creditHours > 0 && Math.abs(sec.creditHours * rate - c) < 1) return +sec.creditHours;
+  const h = c / rate; return Math.abs(h * 4 - Math.round(h * 4)) < 0.01 ? Math.round(h * 4) / 4 : 0;
+}
+const invCreditHours = inv => r2(sum(inv.sections || [], secCreditHours));
 let WIPING = false; // while bills are being cleared, nothing may write a draft back
 function syncDraftRates() {
   if (!['db', 'local'].includes(S.mode) || WIPING) return; // prices are only known once settings and courses have loaded
@@ -1072,7 +1081,7 @@ function invTable(month) {
     <td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span>${slipLinks(i, st)}</td>
     <td>${(i.sections || []).map(x => `<span class="tag">${esc(x.subject)} ${fmt(x.plannedHours)}ชม.</span>`).join('')}</td>
     <td class="n">${fmt(invSub(i))}</td>
-    <td class="n">${Math.abs(carry) > 0.005 ? `<span class="${carry > 0 ? 'good-t' : 'neg'}">${carry > 0 ? '−' : '+'}${fmt(Math.abs(carry))}</span>` : '<span class="muted">–</span>'}</td>
+    <td class="n">${Math.abs(carry) > 0.005 ? `<span class="${carry > 0 ? 'good-t' : 'neg'}">${carry > 0 ? '−' : '+'}${fmt(Math.abs(carry))}</span>${invCreditHours(i) ? `<div class="muted small">เครดิต ${fmt(invCreditHours(i))} ชม.</div>` : ''}` : '<span class="muted">–</span>'}</td>
     <td class="n"><b>${fmt(invTotal(i))}</b></td><td class="n">${invPaid(i) ? fmt(invPaid(i)) : '<span class="muted">–</span>'}</td>
     <td>${statePill(st)}${['sent', 'overdue'].includes(st) && i.dueDate ? `<div class="muted small">ครบ ${thDate(i.dueDate)}</div>` : ''}</td>
     ${tickCells(i, st)}
@@ -2022,6 +2031,15 @@ function statementHTML(inv, sec) {
     <tr class="bal${pos ? '' : ' neg'}"><td>${pos ? `Balance Carried Forward to ${esc(nm)}` : `Outstanding Balance Carried Forward to ${esc(nm)}`}<div class="sub">${pos ? `Credit from ${esc(pm)}, deducted from this subject’s ${esc(nm)} tuition` : `Unpaid balance from ${esc(pm)}, added to this subject’s ${esc(nm)} tuition`}</div></td><td class="n">${thb(bal)}</td></tr></tbody></table>
 `;
 }
+// a bill from the timetable file: the credit hours left from last month, as the file gives them
+function creditHTML(inv, sec) {
+  const c = Math.round(+sec.carry || 0); if (c <= 0) return '';
+  const h = secCreditHours(sec), pm = enMonth(shiftMonth(inv.month, -1)), nm = enMonth(inv.month);
+  return `<div class="d-cap act">${esc(pm)} Credit Carried Forward</div>
+  <table class="d-t sm act">${PLAN_COLS}<thead><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate per Hour (THB)</th><th class="n">Amount (THB)</th></tr></thead><tbody>
+    <tr><td>Prepaid hours not used in ${esc(pm)}<div class="sub">Credit hours remaining, deducted from this subject’s ${esc(nm)} tuition</div></td><td class="n">${h ? hr1(h) : '—'}</td><td class="n">${h ? en(sec.rate) : ''}</td><td class="n">${en(c)}</td></tr></tbody></table>
+`;
+}
 function planHTML(inv, sec) {
   const planned = (sec.classes || []).filter(c => c.planned);
   const rest = r2((+sec.plannedHours || 0) - plannedClassHours(sec));
@@ -2041,7 +2059,7 @@ function invoiceNotes(inv) {
 function paySummary(inv) {
   const secs = inv.sections || [], multi = secs.length > 1, m = enMonth(inv.month), pm = enMonth(shiftMonth(inv.month, -1));
   const total = invTotal(inv), paid = invPaid(inv), row = (k, v, cls = '') => `<div class="ps-r${cls}"><span>${k}</span><span>${v}</span></div>`;
-  const carryRow = s => { const c = Math.round(+s.carry || 0); return c > 0 ? row(`Less: Credit Carried Forward from ${esc(pm)}`, sthb(-c)) : c < 0 ? row(`Add: Outstanding Balance from ${esc(pm)}`, thb(-c)) : ''; };
+  const carryRow = s => { const c = Math.round(+s.carry || 0), h = secCreditHours(s); return c > 0 ? row(`Less: Credit Carried Forward from ${esc(pm)}${h ? ` (${hrWord(h)})` : ''}`, sthb(-c)) : c < 0 ? row(`Add: Outstanding Balance from ${esc(pm)}`, thb(-c)) : ''; };
   const body = multi
     ? secs.map(s => { const c = Math.round(+s.carry || 0); return `<div class="ps-g">${esc(s.subject)} – ${esc(tName(s.teacherId))}</div>${row(`${esc(m)} Tuition`, thb(secSub(s)))}${carryRow(s)}${row('Subtotal', thb(secSub(s) - c), ' sub')}`; }).join('')
     : row(`${esc(m)} Tuition`, thb(invSub(inv))) + (secs[0] ? carryRow(secs[0]) : '');
@@ -2056,7 +2074,7 @@ function invoiceDoc(inv) {
   return `<div class="paper auto inv">
     ${headBlock('Tuition Fee Invoice', [['Invoice No.', inv.number], ['Invoice Date', enDate(inv.issueDate)], ['Payment Due Date', enDate(inv.dueDate)]], '<div class="d-req">This invoice is a payment request, not a receipt.</div>')}
     ${partiesBlock(inv)}
-    ${(inv.sections || []).map(sec => `<div class="d-sec"><div class="d-sec-h"><b>${esc(sec.subject)} ${esc(tName(sec.teacherId))}</b><div class="d-sec-meta">${secQual(sec) ? `<div><i>Level</i><span>${esc(secQual(sec))}</span></div>` : ''}<div><i>Month</i><span>${esc(enMonthYear(inv.month))}</span></div><div><i>Rate</i><span>${en(sec.rate)} THB per hour</span></div></div></div>${statementHTML(inv, sec)}${planHTML(inv, sec)}</div>`).join('')}
+    ${(inv.sections || []).map(sec => `<div class="d-sec"><div class="d-sec-h"><b>${esc(sec.subject)} ${esc(tName(sec.teacherId))}</b><div class="d-sec-meta">${secQual(sec) ? `<div><i>Level</i><span>${esc(secQual(sec))}</span></div>` : ''}<div><i>Month</i><span>${esc(enMonthYear(inv.month))}</span></div><div><i>Rate</i><span>${en(sec.rate)} THB per hour</span></div></div></div>${fromTimetable(inv) ? creditHTML(inv, sec) : statementHTML(inv, sec)}${planHTML(inv, sec)}</div>`).join('')}
     <div class="d-sum">${notes.length ? `<div class="d-remark"><div class="lbl">Notes</div>${notes.map(n => `<div>${n}</div>`).join('')}</div>` : '<div></div>'}${paySummary(inv)}</div>
     <div class="d-foot">${esc(S.settings.schoolName || 'Morpheus Academy')} · Thank you</div></div>`;
 }
@@ -2132,8 +2150,8 @@ function docText(lang) {
     ? `${school}: payment received for ${s.name}'s ${enMonthYear(inv.month)} tuition, ฿${en(invPaid(inv))}. Receipt ${inv.receiptNo}. Thank you!`
     : `${school} ได้รับค่าเรียนเดือน${thMonthLong(inv.month)} ของน้อง${s.name} จำนวน ${fmt(invPaid(inv))} บาท เรียบร้อยแล้ว (ใบเสร็จ ${inv.receiptNo}) ขอบคุณค่ะ`;
   const lines = (inv.sections || []).map(x => lang === 'en'
-    ? `• ${x.subject} ${tName(x.teacherId)}: ${en(x.plannedHours)} hr × ${en(x.rate)} = ${en(secSub(x))} THB${Math.round(+x.carry || 0) ? `\n   ${x.carry > 0 ? `Less: Credit carried forward from ${enMonth(prevM)}: ${signed(-Math.round(x.carry))} THB` : `Add: Outstanding balance from ${enMonth(prevM)}: ${en(-Math.round(x.carry))} THB`}` : ''}`
-    : `• ${x.subject} (${tName(x.teacherId)}) ${fmt(x.plannedHours)} ชม. × ${fmt(x.rate)} = ${fmt(secSub(x))} บาท${Math.round(+x.carry || 0) ? `\n   ${x.carry > 0 ? 'หักเครดิต' : 'บวกยอดค้าง'}จากเดือน${thMonthLong(prevM).split(' ')[0]} ${fmt(Math.abs(Math.round(x.carry)))} บาท` : ''}`).join('\n');
+    ? `• ${x.subject} ${tName(x.teacherId)}: ${en(x.plannedHours)} hr × ${en(x.rate)} = ${en(secSub(x))} THB${Math.round(+x.carry || 0) ? `\n   ${x.carry > 0 ? `Less: Credit carried forward from ${enMonth(prevM)}${secCreditHours(x) ? ` (${hrWord(secCreditHours(x))})` : ''}: ${signed(-Math.round(x.carry))} THB` : `Add: Outstanding balance from ${enMonth(prevM)}: ${en(-Math.round(x.carry))} THB`}` : ''}`
+    : `• ${x.subject} (${tName(x.teacherId)}) ${fmt(x.plannedHours)} ชม. × ${fmt(x.rate)} = ${fmt(secSub(x))} บาท${Math.round(+x.carry || 0) ? `\n   ${x.carry > 0 ? 'หักเครดิต' : 'บวกยอดค้าง'}จากเดือน${thMonthLong(prevM).split(' ')[0]}${secCreditHours(x) ? ` ${fmt(secCreditHours(x))} ชม.` : ''} ${fmt(Math.abs(Math.round(x.carry)))} บาท` : ''}`).join('\n');
   const extras = (inv.extras || []).map(x => `• ${x.label} ${lang === 'en' ? signed(x.amount) : fmt(x.amount) + ' บาท'}`).join('\n');
   return lang === 'en'
     ? `Tuition Fee Invoice – ${enMonthYear(inv.month)}\n${s.name} (${yearEn(s.year)})\n${lines}${extras ? '\n' + extras : ''}\nTotal Amount Due: ${en(Math.max(0, total))} THB (please pay by ${enDate(inv.dueDate)})${acc ? `\nPayable to ${acc.accountName} · ${BANK_LABEL[acc.bank] || acc.bank} ${acc.accountNo}` : ''}\nPlease send the payment slip here. Thank you – ${school}`

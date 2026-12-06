@@ -227,7 +227,7 @@ function invTable(month) {
     <td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span>${slipLinks(i, st)}</td>
     <td>${(i.sections || []).map(x => `<span class="tag">${esc(x.subject)} ${fmt(x.plannedHours)}ชม.</span>`).join('')}</td>
     <td class="n">${fmt(invSub(i))}</td>
-    <td class="n">${Math.abs(carry) > 0.005 ? `<span class="${carry > 0 ? 'good-t' : 'neg'}">${carry > 0 ? '−' : '+'}${fmt(Math.abs(carry))}</span>` : '<span class="muted">–</span>'}</td>
+    <td class="n">${Math.abs(carry) > 0.005 ? `<span class="${carry > 0 ? 'good-t' : 'neg'}">${carry > 0 ? '−' : '+'}${fmt(Math.abs(carry))}</span>${invCreditHours(i) ? `<div class="muted small">เครดิต ${fmt(invCreditHours(i))} ชม.</div>` : ''}` : '<span class="muted">–</span>'}</td>
     <td class="n"><b>${fmt(invTotal(i))}</b></td><td class="n">${invPaid(i) ? fmt(invPaid(i)) : '<span class="muted">–</span>'}</td>
     <td>${statePill(st)}${['sent', 'overdue'].includes(st) && i.dueDate ? `<div class="muted small">ครบ ${thDate(i.dueDate)}</div>` : ''}</td>
     ${tickCells(i, st)}

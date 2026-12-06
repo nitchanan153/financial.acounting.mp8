@@ -220,6 +220,15 @@ const DIRTY_DRAFTS = new Set();
 // Bills made from the timetable file (billsfile.js) keep the file's price per hour and its credit from last month:
 // the app does not re-price them, re-carry them, or count an older balance into them.
 const fromTimetable = inv => !!inv && inv.src === 'timetable';
+// the credit hours behind a section's carried-forward credit: the file's "Credit from previous month (hours)", or the
+// amount at the section's price when that comes to whole quarter hours (0 = not hours; an outstanding balance is not)
+function secCreditHours(sec) {
+  const c = +sec.carry || 0, rate = +sec.rate || 0;
+  if (c <= 0.5 || rate <= 0) return 0;
+  if (+sec.creditHours > 0 && Math.abs(sec.creditHours * rate - c) < 1) return +sec.creditHours;
+  const h = c / rate; return Math.abs(h * 4 - Math.round(h * 4)) < 0.01 ? Math.round(h * 4) / 4 : 0;
+}
+const invCreditHours = inv => r2(sum(inv.sections || [], secCreditHours));
 let WIPING = false; // while bills are being cleared, nothing may write a draft back
 function syncDraftRates() {
   if (!['db', 'local'].includes(S.mode) || WIPING) return; // prices are only known once settings and courses have loaded
