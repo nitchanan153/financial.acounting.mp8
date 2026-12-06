@@ -172,10 +172,14 @@ function blHTML() {
       ${R.newCrs.length ? `<dt>วิชาใหม่</dt><dd>${esc(R.newCrs.join(', '))}</dd>` : ''}
       ${R.years.length ? `<dt>ชั้นปีตามไฟล์</dt><dd>${esc(R.years.join(' · '))}</dd>` : ''}</dl>
     ${R.off.length ? `<ul class="notes small">${R.off.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-    ${waitHTML || `<div class="muted small">ต่อไป: เปิดใบแจ้งหนี้ตรวจทีละใบ ติ๊ก “ตรวจบิล” แล้วส่งให้ผู้ปกครอง ติ๊ก “ส่งบิล”</div><div>${close}</div>`}
+    ${blNoClassesHTML()}${waitHTML || `<div class="muted small">ต่อไป: เปิดใบแจ้งหนี้ตรวจทีละใบ ติ๊ก “ตรวจบิล” แล้วส่งให้ผู้ปกครอง ติ๊ก “ส่งบิล”</div><div>${close}</div>`}
   </div>`;
 }
 function blReadyCount() { const w = new Set(BL.rows.filter(blNeeds).map(blStuKey)); return uniq(BL.rows.filter(r => blReady(r) && !r.billed && !w.has(blStuKey(r))).map(blStuKey)).length; }
+function blNoClassesHTML() {
+  const pm = shiftMonth(BL.months[0], -1);
+  return S.usage.some(u => (u.month || u.id) === pm) ? '' : `<div class="banner info">ยังไม่มีวันที่เรียนของ${esc(thMonthLong(pm))} บิลจึงแสดงแค่ชั่วโมงที่เหลือ · เลือกไฟล์รายคลาสของเดือนนั้น (student-bills-${pm}-lines.csv) ที่ปุ่ม “สร้างบิลจากตารางเรียน” เดิม แล้วบิลจะแสดงวันที่เรียนเอง</div>`;
+}
 function blRender() { const box = $('#bl-box'); if (box) box.innerHTML = blHTML(); }
 document.addEventListener('change', e => {
   const t = e.target; if (!BL || !BL.rows) return;
@@ -216,17 +220,17 @@ function wipeCounts() {
   return { invoices: S.invoices.length, months: uniq(S.invoices.map(i => i.month)).sort(), payments: pays.length, paid: sum(pays, p => +p.amount || 0), usage: S.usage.length, adj: sum(S.courses, c => (c.adjustments || []).length) };
 }
 const canWipe = () => !MP_CLOUD && S.mode === 'db' && !!DB && S.canWrite && isOwnerAccount();
-const wipeWhat = n => `ลบบิล <b>${n.invoices}</b> ใบ${n.months.length ? ` (${esc(n.months.map(thMonthLong).join(', '))})` : ''} · การชำระเงิน ${n.payments} รายการ รวม ${esc(baht(n.paid))} · ชั่วโมงจากตารางเรียนที่เคยนำเข้า ${n.usage} เดือน · ยอดปรับในวิชา ${n.adj} รายการ`;
-const wipeNote = `<span class="muted small" style="display:block;margin-top:8px">เก็บสำรองไว้ในแอปก่อนลบ (กู้คืนได้) · นักเรียน ครู วิชา บัญชี ราคา และข้อมูลโรงเรียนยังอยู่ · <button class="linkbtn" data-act="bw-export">ดาวน์โหลดสำรองเป็นไฟล์ด้วย</button> (ไม่บังคับ)</span>`;
-function wipeBtnHTML() { return canWipe() && (S.invoices.length || S.usage.length) ? `<button class="btn danger" data-act="wipe-bills" title="ล้างบิลทุกเดือนก่อนเริ่มสร้างจากไฟล์ตารางเรียน">ล้างบิลทั้งหมด…</button>` : ''; }
+const wipeWhat = n => `ลบบิล <b>${n.invoices}</b> ใบ${n.months.length ? ` (${esc(n.months.map(thMonthLong).join(', '))})` : ''} · การชำระเงิน ${n.payments} รายการ รวม ${esc(baht(n.paid))} · ยอดปรับในวิชา ${n.adj} รายการ`;
+const wipeNote = `<span class="muted small" style="display:block;margin-top:8px">เก็บสำรองไว้ในแอปก่อนลบ (กู้คืนได้) · นักเรียน ครู วิชา บัญชี ราคา ข้อมูลโรงเรียน และวันที่เรียนจากตารางเรียนยังอยู่ · <button class="linkbtn" data-act="bw-export">ดาวน์โหลดสำรองเป็นไฟล์ด้วย</button> (ไม่บังคับ)</span>`;
+function wipeBtnHTML() { return canWipe() && S.invoices.length ? `<button class="btn danger" data-act="wipe-bills" title="ล้างบิลทุกเดือนก่อนเริ่มสร้างจากไฟล์ตารางเรียน">ล้างบิลทั้งหมด…</button>` : ''; }
 function wipeCardHTML() {
   if (!canWipe()) return '';
   const n = wipeCounts();
   return `<div class="card card-b mv">
     <h2>เริ่มใหม่จากตารางเรียน: ล้างบิลและการเงิน</h2>
-    <p>ลบบิลทั้งหมด${n.months.length ? ` (${esc(n.months.map(thMonthLong).join(', '))})` : ''} พร้อมการชำระเงิน ใบเสร็จ ชั่วโมงจากตารางเรียนที่นำเข้า และยอดปรับในวิชา แล้วสร้างบิลใหม่จากไฟล์ตารางเรียนที่หน้า บิลรายเดือน</p>
+    <p>ลบบิลทั้งหมด${n.months.length ? ` (${esc(n.months.map(thMonthLong).join(', '))})` : ''} พร้อมการชำระเงิน ใบเสร็จ และยอดปรับในวิชา แล้วสร้างบิลใหม่จากไฟล์ตารางเรียนที่หน้า บิลรายเดือน</p>
     <p class="muted small">ยังเก็บไว้: นักเรียน ครู วิชา บัญชีรับเงิน ราคาค่าเรียน ข้อมูลโรงเรียน การจับคู่ชื่อจากตารางเรียน · ข้อมูลที่ลบถูกเก็บสำรองไว้ในแอปด้วย (กู้คืนได้)</p>
-    <div><button class="btn danger" data-act="wipe-bills" ${n.invoices || n.usage || n.adj ? '' : 'disabled'}>ล้างบิล ${n.invoices} ใบ…</button></div>
+    <div><button class="btn danger" data-act="wipe-bills" ${n.invoices || n.adj ? '' : 'disabled'}>ล้างบิล ${n.invoices} ใบ…</button></div>
   </div>`;
 }
 function wipeConfirm() {
@@ -234,7 +238,9 @@ function wipeConfirm() {
   confirmBox(wipeWhat(wipeCounts()) + wipeNote, 'ล้างบิลทั้งหมด', () => wipeRun());
 }
 // a file chosen while bills from before remain: clear them first (the usual way to start a month), or keep them
-function blStart(file) {
+async function blStart(file) {
+  let res = null; try { res = parsePlanner(await readPlannerFile(file)); } catch (e) { /* blPick says what is wrong */ }
+  if (res && !res.error && res.kind === 'class') return blClassFile(file, res);
   const old = S.invoices.filter(i => !fromTimetable(i));
   if (!canWipe() || !old.length) return blPick(file);
   openModal(`${modalHead('ล้างบิลเดิมก่อนสร้างจากไฟล์?', esc(file.name))}<div class="modal-b"><p style="margin:0">หน้าบิลรายเดือนยังมีบิลเดิมที่ไม่ได้สร้างจากไฟล์ตารางเรียน ${old.length} ใบ</p><p style="margin:10px 0 0">${wipeWhat(wipeCounts())}</p>${wipeNote}</div>
@@ -242,10 +248,18 @@ function blStart(file) {
   $('#bw-keep').onclick = () => { closeModal(); blPick(file); };
   $('#bw-wipe').onclick = async () => { $('#bw-wipe').disabled = $('#bw-keep').disabled = true; if (await wipeRun('#bw-wipe')) blPick(file); };
 }
+// the class-by-class file (student-bills-YYYY-MM-lines.csv): imported as the classes of its month on the import page;
+// next month's bills list those dates and the hours left
+function blClassFile(file, res) {
+  const months = uniq(res.rows.map(r => r.month)).sort();
+  toast(`${file.name} เป็นไฟล์รายคลาส: นำเข้าเป็นวันที่เรียนของ${months.map(thMonthLong).join(', ')} บิลเดือนถัดไปจะแสดงวันที่เหล่านี้`, 7000);
+  S.ui.masterTab = 'import'; location.hash = '#master';
+  setTimeout(() => { render(); if ($('#pl-preview')) previewPlanner(file); }, 250);
+}
 async function wipeRun(btnSel = '#cf-ok') {
   const at = new Date().toISOString(), tag = at.slice(0, 19).replace(/[-:T]/g, '');
   const take = (c, list) => list.map(d => ({ c, id: d.id, d: d.data ? d.data() : (() => { const x = { ...d }; delete x.id; return x; })() }));
-  const items = [...take('invoices', RAW.invoices ? RAW.invoices.docs : S.invoices), ...take('usage', RAW.usage ? RAW.usage.docs : S.usage)];
+  const items = take('invoices', RAW.invoices ? RAW.invoices.docs : S.invoices); // classes imported from the timetable (usage) stay: bills show them as last month's classes
   const adj = S.courses.filter(c => (c.adjustments || []).length);
   if (adj.length) items.push({ c: 'courseAdjustments', id: 'all', d: { items: Object.fromEntries(adj.map(c => [c.id, c.adjustments])) } });
   try { const s = await DB.doc('settings/importIssues').get(); if (s.exists) items.push({ c: 'settings', id: 'importIssues', d: s.data() }); } catch (e) { /* nothing to keep */ }

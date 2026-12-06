@@ -94,20 +94,39 @@ function statementHTML(inv, sec) {
     <tr class="bal${pos ? '' : ' neg'}"><td>${pos ? `Balance Carried Forward to ${esc(nm)}` : `Outstanding Balance Carried Forward to ${esc(nm)}`}<div class="sub">${pos ? `Credit from ${esc(pm)}, deducted from this subject’s ${esc(nm)} tuition` : `Unpaid balance from ${esc(pm)}, added to this subject’s ${esc(nm)} tuition`}</div></td><td class="n">${thb(bal)}</td></tr></tbody></table>
 `;
 }
-// a bill from the timetable file: the credit hours left from last month, as the file gives them
+// a bill from the timetable file: last month's classes in this subject, from the class-by-class timetable file imported
+// for that month (ข้อมูลหลัก › นำเข้าข้อมูล, or the bills page's file button), and the hours left over, as the bill's file
+// gives them ("Credit from previous month (hours)")
+const ST_COLS = '<colgroup><col><col style="width:30%"><col style="width:14%"></colgroup>';
+function classLabel(x) {
+  return x.status === 'late_cancel' ? 'Cancelled (charged)' : x.status === 'cancelled' ? (/tutor/i.test(x.note || '') ? 'Cancelled by tutor' : 'Cancelled (credit kept)')
+    : x.status === 'scheduled' || (x.date && x.date > todayISO()) ? 'Scheduled' : x.status === 'added' ? 'Completed (extra class)' : 'Completed'; // as the timetable file had it
+}
 function creditHTML(inv, sec) {
-  const c = Math.round(+sec.carry || 0); if (c <= 0) return '';
-  const h = secCreditHours(sec), pm = enMonth(shiftMonth(inv.month, -1)), nm = enMonth(inv.month);
-  return `<div class="d-cap act">${esc(pm)} Credit Carried Forward</div>
-  <table class="d-t sm act">${PLAN_COLS}<thead><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate per Hour (THB)</th><th class="n">Amount (THB)</th></tr></thead><tbody>
-    <tr><td>Prepaid hours not used in ${esc(pm)}<div class="sub">Credit hours remaining, deducted from this subject’s ${esc(nm)} tuition</div></td><td class="n">${h ? hr1(h) : '—'}</td><td class="n">${h ? en(sec.rate) : ''}</td><td class="n">${en(c)}</td></tr></tbody></table>
+  const pmKey = shiftMonth(inv.month, -1), pm = enMonth(pmKey), nm = enMonth(inv.month);
+  const u = S.usage.find(x => (x.month || x.id) === pmKey), ur = u && u.rows ? u.rows[sec.courseId] : null;
+  const c = Math.round(+sec.carry || 0), h = secCreditHours(sec);
+  if (!ur && c <= 0) return '';
+  const list = ur && Array.isArray(ur.list) ? [...ur.list].sort((a, b) => `${a.date} ${a.start || ''}`.localeCompare(`${b.date} ${b.start || ''}`)) : [];
+  const charged = x => (CLASS_STATUS[x.status] || CLASS_STATUS.completed).charge;
+  const rows = list.map(x => `<tr${charged(x) ? '' : ' class="free"'}><td>${esc(enDay(x.date))}${timeRange(x)}</td><td>${classLabel(x)}</td><td class="n">${charged(x) ? hr1(x.hours) : '—'}</td></tr>`);
+  if (ur && !list.length) { // only totals for that month (summary file)
+    const line = (l, st, v) => +v > 0.0001 ? `<tr><td>${l}</td><td>${st}</td><td class="n">${hr1(v)}</td></tr>` : '';
+    rows.push(line('Classes taught', 'Completed', ur.taught), line('Late cancellations', 'Cancelled (charged)', ur.late), line('Other booked classes', 'Completed', ur.pending));
+    if (+ur.cancelled > 0.0001) rows.push(`<tr class="free"><td>Cancelled with notice (${hrWord(ur.cancelled)})</td><td>Cancelled (credit kept)</td><td class="n">—</td></tr>`);
+  }
+  const used = ur ? r2(list.length ? sum(list.filter(charged), x => +x.hours || 0) : (+ur.taught || 0) + (+ur.late || 0) + (+ur.pending || 0)) : 0;
+  return `<div class="d-cap act">${esc(pm)} ${ur ? 'Classes &amp; Remaining Hours' : 'Remaining Hours'}</div>
+  <table class="d-t sm act">${ST_COLS}${ur ? `<thead><tr><th>Date</th><th>Status</th><th class="n">Hours</th></tr></thead><tbody>${rows.join('') || `<tr class="free"><td colspan="3">No classes in ${esc(pm)}</td></tr>`}</tbody>` : ''}
+    <tfoot>${ur ? `<tr class="tot"><td colspan="2">Total Hours Used in ${esc(pm)}</td><td class="n">${hr1(used)}</td></tr>` : ''}
+    <tr class="tot rem"><td colspan="2">Hours Remaining, carried forward to ${esc(nm)}<div class="sub">${c > 0 ? `${h ? `${hrWord(h)} × ${en(sec.rate)} = ` : ''}${en(c)} THB, deducted from this subject’s ${esc(nm)} tuition` : 'No unused hours from ' + esc(pm)}</div></td><td class="n">${c > 0 ? (h ? hr1(h) : '—') : '0.0'}</td></tr></tfoot></table>
 `;
 }
 function planHTML(inv, sec) {
   const planned = (sec.classes || []).filter(c => c.planned);
   const rest = r2((+sec.plannedHours || 0) - plannedClassHours(sec));
   const rows = planned.map(c => `<tr><td>${esc(enDay(c.date))}${timeRange(c)}</td><td class="n">${hr1(c.hours)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(c.hours * sec.rate)}</td></tr>`);
-  if (rest > 0.001) rows.push(`<tr><td>${planned.length ? 'Additional Booked Hours' : 'Booked Tuition Hours'} <span class="pend">(Schedule Pending Confirmation)</span></td><td class="n">${hr1(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(rest * sec.rate)}</td></tr>`);
+  if (rest > 0.001) rows.push(`<tr><td>${planned.length ? 'Additional Booked Hours' : 'Booked Tuition Hours'}</td><td class="n">${hr1(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(rest * sec.rate)}</td></tr>`);
   if (rest < -0.001) rows.push(`<tr><td>Adjustment to booked hours</td><td class="n">${hr1(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(rest * sec.rate)}</td></tr>`);
   return `<div class="d-cap plan">${esc(enMonth(inv.month))} Planned Classes</div>
   <table class="d-t sm plan">${PLAN_COLS}<thead><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate per Hour (THB)</th><th class="n">Amount (THB)</th></tr></thead><tbody>${rows.join('')}</tbody>

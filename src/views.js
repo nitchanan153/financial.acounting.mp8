@@ -207,7 +207,7 @@ function viewInvoices() {
   if (INV_SEL_MONTH !== sel) { INV_SEL.clear(); INV_SEL_MONTH = sel; }
   return `
   <div class="page-head"><div><h1>บิลค่าเรียนรายเดือน</h1><p>ผู้ปกครองจ่ายค่าเรียนล่วงหน้าของเดือนถัดไป เครดิตจากคลาสที่ยกเลิกในเดือนก่อนจะถูกหักเป็นส่วนลดให้อัตโนมัติ</p></div>
-    <div class="toolbar"><label class="btn primary ${S.canWrite ? '' : 'disabled'}" title="ไฟล์ student-bills-YYYY-MM-summary.csv จากตารางเรียน: บิลละ 1 ใบต่อนักเรียน ตามชั่วโมงที่จอง">${I.upload}สร้างบิลจากตารางเรียน<input type="file" id="bl-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv" hidden ${S.canWrite ? '' : 'disabled'}></label><button class="btn" data-act="inv-new" data-v="${sel}">${I.plus}บิลใหม่</button>${wipeBtnHTML()}</div></div>
+    <div class="toolbar"><label class="btn primary ${S.canWrite ? '' : 'disabled'}" title="ไฟล์สรุป student-bills-YYYY-MM-summary.csv: สร้างบิลตามชั่วโมงที่จอง · ไฟล์รายคลาส student-bills-YYYY-MM-lines.csv: วันที่เรียนของเดือนนั้น (แสดงในบิลเดือนถัดไป)">${I.upload}สร้างบิลจากตารางเรียน<input type="file" id="bl-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv" hidden ${S.canWrite ? '' : 'disabled'}></label><button class="btn" data-act="inv-new" data-v="${sel}">${I.plus}บิลใหม่</button>${wipeBtnHTML()}</div></div>
   <div id="bl-box">${blHTML()}</div>
   ${monthChips('dash-month', sel, uniq(invMonths().concat([nextBillingMonth()])).sort())}
   <div class="card card-b" style="display:flex;flex-direction:column;gap:10px">

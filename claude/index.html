@@ -430,6 +430,8 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .linkbtn.doc-link.small{color:var(--ink-3);font-size:12px}
 .btn.ghost.del-btn{color:var(--bad)}
 .btn.ghost.del-btn:hover{background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.paper .d-t tfoot tr.rem td{background:#eaf5ee;color:#1f6b45}
+.paper .d-t tfoot tr.rem .sub{font-weight:400;font-size:12px;color:#2e7553;margin-top:1px}
 
 </style>
 </head>
@@ -1061,7 +1063,7 @@ function viewInvoices() {
   if (INV_SEL_MONTH !== sel) { INV_SEL.clear(); INV_SEL_MONTH = sel; }
   return `
   <div class="page-head"><div><h1>บิลค่าเรียนรายเดือน</h1><p>ผู้ปกครองจ่ายค่าเรียนล่วงหน้าของเดือนถัดไป เครดิตจากคลาสที่ยกเลิกในเดือนก่อนจะถูกหักเป็นส่วนลดให้อัตโนมัติ</p></div>
-    <div class="toolbar"><label class="btn primary ${S.canWrite ? '' : 'disabled'}" title="ไฟล์ student-bills-YYYY-MM-summary.csv จากตารางเรียน: บิลละ 1 ใบต่อนักเรียน ตามชั่วโมงที่จอง">${I.upload}สร้างบิลจากตารางเรียน<input type="file" id="bl-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv" hidden ${S.canWrite ? '' : 'disabled'}></label><button class="btn" data-act="inv-new" data-v="${sel}">${I.plus}บิลใหม่</button>${wipeBtnHTML()}</div></div>
+    <div class="toolbar"><label class="btn primary ${S.canWrite ? '' : 'disabled'}" title="ไฟล์สรุป student-bills-YYYY-MM-summary.csv: สร้างบิลตามชั่วโมงที่จอง · ไฟล์รายคลาส student-bills-YYYY-MM-lines.csv: วันที่เรียนของเดือนนั้น (แสดงในบิลเดือนถัดไป)">${I.upload}สร้างบิลจากตารางเรียน<input type="file" id="bl-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv" hidden ${S.canWrite ? '' : 'disabled'}></label><button class="btn" data-act="inv-new" data-v="${sel}">${I.plus}บิลใหม่</button>${wipeBtnHTML()}</div></div>
   <div id="bl-box">${blHTML()}</div>
   ${monthChips('dash-month', sel, uniq(invMonths().concat([nextBillingMonth()])).sort())}
   <div class="card card-b" style="display:flex;flex-direction:column;gap:10px">
@@ -2031,20 +2033,39 @@ function statementHTML(inv, sec) {
     <tr class="bal${pos ? '' : ' neg'}"><td>${pos ? `Balance Carried Forward to ${esc(nm)}` : `Outstanding Balance Carried Forward to ${esc(nm)}`}<div class="sub">${pos ? `Credit from ${esc(pm)}, deducted from this subject’s ${esc(nm)} tuition` : `Unpaid balance from ${esc(pm)}, added to this subject’s ${esc(nm)} tuition`}</div></td><td class="n">${thb(bal)}</td></tr></tbody></table>
 `;
 }
-// a bill from the timetable file: the credit hours left from last month, as the file gives them
+// a bill from the timetable file: last month's classes in this subject, from the class-by-class timetable file imported
+// for that month (ข้อมูลหลัก › นำเข้าข้อมูล, or the bills page's file button), and the hours left over, as the bill's file
+// gives them ("Credit from previous month (hours)")
+const ST_COLS = '<colgroup><col><col style="width:30%"><col style="width:14%"></colgroup>';
+function classLabel(x) {
+  return x.status === 'late_cancel' ? 'Cancelled (charged)' : x.status === 'cancelled' ? (/tutor/i.test(x.note || '') ? 'Cancelled by tutor' : 'Cancelled (credit kept)')
+    : x.status === 'scheduled' || (x.date && x.date > todayISO()) ? 'Scheduled' : x.status === 'added' ? 'Completed (extra class)' : 'Completed'; // as the timetable file had it
+}
 function creditHTML(inv, sec) {
-  const c = Math.round(+sec.carry || 0); if (c <= 0) return '';
-  const h = secCreditHours(sec), pm = enMonth(shiftMonth(inv.month, -1)), nm = enMonth(inv.month);
-  return `<div class="d-cap act">${esc(pm)} Credit Carried Forward</div>
-  <table class="d-t sm act">${PLAN_COLS}<thead><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate per Hour (THB)</th><th class="n">Amount (THB)</th></tr></thead><tbody>
-    <tr><td>Prepaid hours not used in ${esc(pm)}<div class="sub">Credit hours remaining, deducted from this subject’s ${esc(nm)} tuition</div></td><td class="n">${h ? hr1(h) : '—'}</td><td class="n">${h ? en(sec.rate) : ''}</td><td class="n">${en(c)}</td></tr></tbody></table>
+  const pmKey = shiftMonth(inv.month, -1), pm = enMonth(pmKey), nm = enMonth(inv.month);
+  const u = S.usage.find(x => (x.month || x.id) === pmKey), ur = u && u.rows ? u.rows[sec.courseId] : null;
+  const c = Math.round(+sec.carry || 0), h = secCreditHours(sec);
+  if (!ur && c <= 0) return '';
+  const list = ur && Array.isArray(ur.list) ? [...ur.list].sort((a, b) => `${a.date} ${a.start || ''}`.localeCompare(`${b.date} ${b.start || ''}`)) : [];
+  const charged = x => (CLASS_STATUS[x.status] || CLASS_STATUS.completed).charge;
+  const rows = list.map(x => `<tr${charged(x) ? '' : ' class="free"'}><td>${esc(enDay(x.date))}${timeRange(x)}</td><td>${classLabel(x)}</td><td class="n">${charged(x) ? hr1(x.hours) : '—'}</td></tr>`);
+  if (ur && !list.length) { // only totals for that month (summary file)
+    const line = (l, st, v) => +v > 0.0001 ? `<tr><td>${l}</td><td>${st}</td><td class="n">${hr1(v)}</td></tr>` : '';
+    rows.push(line('Classes taught', 'Completed', ur.taught), line('Late cancellations', 'Cancelled (charged)', ur.late), line('Other booked classes', 'Completed', ur.pending));
+    if (+ur.cancelled > 0.0001) rows.push(`<tr class="free"><td>Cancelled with notice (${hrWord(ur.cancelled)})</td><td>Cancelled (credit kept)</td><td class="n">—</td></tr>`);
+  }
+  const used = ur ? r2(list.length ? sum(list.filter(charged), x => +x.hours || 0) : (+ur.taught || 0) + (+ur.late || 0) + (+ur.pending || 0)) : 0;
+  return `<div class="d-cap act">${esc(pm)} ${ur ? 'Classes &amp; Remaining Hours' : 'Remaining Hours'}</div>
+  <table class="d-t sm act">${ST_COLS}${ur ? `<thead><tr><th>Date</th><th>Status</th><th class="n">Hours</th></tr></thead><tbody>${rows.join('') || `<tr class="free"><td colspan="3">No classes in ${esc(pm)}</td></tr>`}</tbody>` : ''}
+    <tfoot>${ur ? `<tr class="tot"><td colspan="2">Total Hours Used in ${esc(pm)}</td><td class="n">${hr1(used)}</td></tr>` : ''}
+    <tr class="tot rem"><td colspan="2">Hours Remaining, carried forward to ${esc(nm)}<div class="sub">${c > 0 ? `${h ? `${hrWord(h)} × ${en(sec.rate)} = ` : ''}${en(c)} THB, deducted from this subject’s ${esc(nm)} tuition` : 'No unused hours from ' + esc(pm)}</div></td><td class="n">${c > 0 ? (h ? hr1(h) : '—') : '0.0'}</td></tr></tfoot></table>
 `;
 }
 function planHTML(inv, sec) {
   const planned = (sec.classes || []).filter(c => c.planned);
   const rest = r2((+sec.plannedHours || 0) - plannedClassHours(sec));
   const rows = planned.map(c => `<tr><td>${esc(enDay(c.date))}${timeRange(c)}</td><td class="n">${hr1(c.hours)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(c.hours * sec.rate)}</td></tr>`);
-  if (rest > 0.001) rows.push(`<tr><td>${planned.length ? 'Additional Booked Hours' : 'Booked Tuition Hours'} <span class="pend">(Schedule Pending Confirmation)</span></td><td class="n">${hr1(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(rest * sec.rate)}</td></tr>`);
+  if (rest > 0.001) rows.push(`<tr><td>${planned.length ? 'Additional Booked Hours' : 'Booked Tuition Hours'}</td><td class="n">${hr1(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(rest * sec.rate)}</td></tr>`);
   if (rest < -0.001) rows.push(`<tr><td>Adjustment to booked hours</td><td class="n">${hr1(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(rest * sec.rate)}</td></tr>`);
   return `<div class="d-cap plan">${esc(enMonth(inv.month))} Planned Classes</div>
   <table class="d-t sm plan">${PLAN_COLS}<thead><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate per Hour (THB)</th><th class="n">Amount (THB)</th></tr></thead><tbody>${rows.join('')}</tbody>
@@ -3488,10 +3509,14 @@ function blHTML() {
       ${R.newCrs.length ? `<dt>วิชาใหม่</dt><dd>${esc(R.newCrs.join(', '))}</dd>` : ''}
       ${R.years.length ? `<dt>ชั้นปีตามไฟล์</dt><dd>${esc(R.years.join(' · '))}</dd>` : ''}</dl>
     ${R.off.length ? `<ul class="notes small">${R.off.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-    ${waitHTML || `<div class="muted small">ต่อไป: เปิดใบแจ้งหนี้ตรวจทีละใบ ติ๊ก “ตรวจบิล” แล้วส่งให้ผู้ปกครอง ติ๊ก “ส่งบิล”</div><div>${close}</div>`}
+    ${blNoClassesHTML()}${waitHTML || `<div class="muted small">ต่อไป: เปิดใบแจ้งหนี้ตรวจทีละใบ ติ๊ก “ตรวจบิล” แล้วส่งให้ผู้ปกครอง ติ๊ก “ส่งบิล”</div><div>${close}</div>`}
   </div>`;
 }
 function blReadyCount() { const w = new Set(BL.rows.filter(blNeeds).map(blStuKey)); return uniq(BL.rows.filter(r => blReady(r) && !r.billed && !w.has(blStuKey(r))).map(blStuKey)).length; }
+function blNoClassesHTML() {
+  const pm = shiftMonth(BL.months[0], -1);
+  return S.usage.some(u => (u.month || u.id) === pm) ? '' : `<div class="banner info">ยังไม่มีวันที่เรียนของ${esc(thMonthLong(pm))} บิลจึงแสดงแค่ชั่วโมงที่เหลือ · เลือกไฟล์รายคลาสของเดือนนั้น (student-bills-${pm}-lines.csv) ที่ปุ่ม “สร้างบิลจากตารางเรียน” เดิม แล้วบิลจะแสดงวันที่เรียนเอง</div>`;
+}
 function blRender() { const box = $('#bl-box'); if (box) box.innerHTML = blHTML(); }
 document.addEventListener('change', e => {
   const t = e.target; if (!BL || !BL.rows) return;
@@ -3532,17 +3557,17 @@ function wipeCounts() {
   return { invoices: S.invoices.length, months: uniq(S.invoices.map(i => i.month)).sort(), payments: pays.length, paid: sum(pays, p => +p.amount || 0), usage: S.usage.length, adj: sum(S.courses, c => (c.adjustments || []).length) };
 }
 const canWipe = () => !MP_CLOUD && S.mode === 'db' && !!DB && S.canWrite && isOwnerAccount();
-const wipeWhat = n => `ลบบิล <b>${n.invoices}</b> ใบ${n.months.length ? ` (${esc(n.months.map(thMonthLong).join(', '))})` : ''} · การชำระเงิน ${n.payments} รายการ รวม ${esc(baht(n.paid))} · ชั่วโมงจากตารางเรียนที่เคยนำเข้า ${n.usage} เดือน · ยอดปรับในวิชา ${n.adj} รายการ`;
-const wipeNote = `<span class="muted small" style="display:block;margin-top:8px">เก็บสำรองไว้ในแอปก่อนลบ (กู้คืนได้) · นักเรียน ครู วิชา บัญชี ราคา และข้อมูลโรงเรียนยังอยู่ · <button class="linkbtn" data-act="bw-export">ดาวน์โหลดสำรองเป็นไฟล์ด้วย</button> (ไม่บังคับ)</span>`;
-function wipeBtnHTML() { return canWipe() && (S.invoices.length || S.usage.length) ? `<button class="btn danger" data-act="wipe-bills" title="ล้างบิลทุกเดือนก่อนเริ่มสร้างจากไฟล์ตารางเรียน">ล้างบิลทั้งหมด…</button>` : ''; }
+const wipeWhat = n => `ลบบิล <b>${n.invoices}</b> ใบ${n.months.length ? ` (${esc(n.months.map(thMonthLong).join(', '))})` : ''} · การชำระเงิน ${n.payments} รายการ รวม ${esc(baht(n.paid))} · ยอดปรับในวิชา ${n.adj} รายการ`;
+const wipeNote = `<span class="muted small" style="display:block;margin-top:8px">เก็บสำรองไว้ในแอปก่อนลบ (กู้คืนได้) · นักเรียน ครู วิชา บัญชี ราคา ข้อมูลโรงเรียน และวันที่เรียนจากตารางเรียนยังอยู่ · <button class="linkbtn" data-act="bw-export">ดาวน์โหลดสำรองเป็นไฟล์ด้วย</button> (ไม่บังคับ)</span>`;
+function wipeBtnHTML() { return canWipe() && S.invoices.length ? `<button class="btn danger" data-act="wipe-bills" title="ล้างบิลทุกเดือนก่อนเริ่มสร้างจากไฟล์ตารางเรียน">ล้างบิลทั้งหมด…</button>` : ''; }
 function wipeCardHTML() {
   if (!canWipe()) return '';
   const n = wipeCounts();
   return `<div class="card card-b mv">
     <h2>เริ่มใหม่จากตารางเรียน: ล้างบิลและการเงิน</h2>
-    <p>ลบบิลทั้งหมด${n.months.length ? ` (${esc(n.months.map(thMonthLong).join(', '))})` : ''} พร้อมการชำระเงิน ใบเสร็จ ชั่วโมงจากตารางเรียนที่นำเข้า และยอดปรับในวิชา แล้วสร้างบิลใหม่จากไฟล์ตารางเรียนที่หน้า บิลรายเดือน</p>
+    <p>ลบบิลทั้งหมด${n.months.length ? ` (${esc(n.months.map(thMonthLong).join(', '))})` : ''} พร้อมการชำระเงิน ใบเสร็จ และยอดปรับในวิชา แล้วสร้างบิลใหม่จากไฟล์ตารางเรียนที่หน้า บิลรายเดือน</p>
     <p class="muted small">ยังเก็บไว้: นักเรียน ครู วิชา บัญชีรับเงิน ราคาค่าเรียน ข้อมูลโรงเรียน การจับคู่ชื่อจากตารางเรียน · ข้อมูลที่ลบถูกเก็บสำรองไว้ในแอปด้วย (กู้คืนได้)</p>
-    <div><button class="btn danger" data-act="wipe-bills" ${n.invoices || n.usage || n.adj ? '' : 'disabled'}>ล้างบิล ${n.invoices} ใบ…</button></div>
+    <div><button class="btn danger" data-act="wipe-bills" ${n.invoices || n.adj ? '' : 'disabled'}>ล้างบิล ${n.invoices} ใบ…</button></div>
   </div>`;
 }
 function wipeConfirm() {
@@ -3550,7 +3575,9 @@ function wipeConfirm() {
   confirmBox(wipeWhat(wipeCounts()) + wipeNote, 'ล้างบิลทั้งหมด', () => wipeRun());
 }
 // a file chosen while bills from before remain: clear them first (the usual way to start a month), or keep them
-function blStart(file) {
+async function blStart(file) {
+  let res = null; try { res = parsePlanner(await readPlannerFile(file)); } catch (e) { /* blPick says what is wrong */ }
+  if (res && !res.error && res.kind === 'class') return blClassFile(file, res);
   const old = S.invoices.filter(i => !fromTimetable(i));
   if (!canWipe() || !old.length) return blPick(file);
   openModal(`${modalHead('ล้างบิลเดิมก่อนสร้างจากไฟล์?', esc(file.name))}<div class="modal-b"><p style="margin:0">หน้าบิลรายเดือนยังมีบิลเดิมที่ไม่ได้สร้างจากไฟล์ตารางเรียน ${old.length} ใบ</p><p style="margin:10px 0 0">${wipeWhat(wipeCounts())}</p>${wipeNote}</div>
@@ -3558,10 +3585,18 @@ function blStart(file) {
   $('#bw-keep').onclick = () => { closeModal(); blPick(file); };
   $('#bw-wipe').onclick = async () => { $('#bw-wipe').disabled = $('#bw-keep').disabled = true; if (await wipeRun('#bw-wipe')) blPick(file); };
 }
+// the class-by-class file (student-bills-YYYY-MM-lines.csv): imported as the classes of its month on the import page;
+// next month's bills list those dates and the hours left
+function blClassFile(file, res) {
+  const months = uniq(res.rows.map(r => r.month)).sort();
+  toast(`${file.name} เป็นไฟล์รายคลาส: นำเข้าเป็นวันที่เรียนของ${months.map(thMonthLong).join(', ')} บิลเดือนถัดไปจะแสดงวันที่เหล่านี้`, 7000);
+  S.ui.masterTab = 'import'; location.hash = '#master';
+  setTimeout(() => { render(); if ($('#pl-preview')) previewPlanner(file); }, 250);
+}
 async function wipeRun(btnSel = '#cf-ok') {
   const at = new Date().toISOString(), tag = at.slice(0, 19).replace(/[-:T]/g, '');
   const take = (c, list) => list.map(d => ({ c, id: d.id, d: d.data ? d.data() : (() => { const x = { ...d }; delete x.id; return x; })() }));
-  const items = [...take('invoices', RAW.invoices ? RAW.invoices.docs : S.invoices), ...take('usage', RAW.usage ? RAW.usage.docs : S.usage)];
+  const items = take('invoices', RAW.invoices ? RAW.invoices.docs : S.invoices); // classes imported from the timetable (usage) stay: bills show them as last month's classes
   const adj = S.courses.filter(c => (c.adjustments || []).length);
   if (adj.length) items.push({ c: 'courseAdjustments', id: 'all', d: { items: Object.fromEntries(adj.map(c => [c.id, c.adjustments])) } });
   try { const s = await DB.doc('settings/importIssues').get(); if (s.exists) items.push({ c: 'settings', id: 'importIssues', d: s.data() }); } catch (e) { /* nothing to keep */ }

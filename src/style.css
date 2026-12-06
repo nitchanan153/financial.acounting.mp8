@@ -420,3 +420,5 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .linkbtn.doc-link.small{color:var(--ink-3);font-size:12px}
 .btn.ghost.del-btn{color:var(--bad)}
 .btn.ghost.del-btn:hover{background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.paper .d-t tfoot tr.rem td{background:#eaf5ee;color:#1f6b45}
+.paper .d-t tfoot tr.rem .sub{font-weight:400;font-size:12px;color:#2e7553;margin-top:1px}
