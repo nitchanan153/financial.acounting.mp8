@@ -493,6 +493,7 @@ function plResultHTML() {
   const R = PL.result, rows = PL.rows, open = rows.filter(r => plLevel(r) === 2), warn = rows.filter(r => plLevel(r) === 1);
   const li = r => `<li><b>${esc(r.name)}</b> ${esc(r.year ? yearEn(r.year) : '')} · ${esc(r.subject)}${r.teacher ? ' · ' + esc(r.teacher) : ''} · ${fmt(r.used)} ชม. — ${plFlags(r).filter(f => f[0] !== 'info').map(f => esc(f[1])).join(' · ')}</li>`;
   return `<div class="sect pl-done"><h3><span>นำเข้าแล้ว: ${esc(PL.fileName)}</span></h3>
+    ${PL.kind === 'class' ? '' : `<div class="banner"><b>ไฟล์นี้เป็นไฟล์สรุป ไม่มีวันที่เรียน</b> บิลเดือนถัดไปจึงแสดงแค่ยอดรวม (Classes taught) แทนวันที่ · ถ้าต้องการให้บิลแสดงวันที่และเวลาเรียน ให้เลือกไฟล์รายคลาส (student-bills-${esc(R.months[0] || 'YYYY-MM')}-lines.csv) แทน</div>`}
     <dl class="kv"><dt>เดือน</dt><dd>${R.months.map(m => esc(thMonthLong(m))).join(', ')}</dd>
       <dt>นำเข้า</dt><dd><b>${R.n}</b> วิชา${PL.kind === 'class' ? ` · ${fmt(R.classes)} คลาส` : ''}</dd>
       <dt>นักเรียนใหม่</dt><dd>${R.newStu.length ? esc(R.newStu.join(', ')) : 'ไม่มี'}</dd>

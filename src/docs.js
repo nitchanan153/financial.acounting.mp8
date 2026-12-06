@@ -64,8 +64,8 @@ function lastMonthClasses(inv, sec) {
 // what last month looked like for this subject: {month, rate, credits (hours), rows, usedHrs, usedAmt, opening, payment, balance}
 function lastMonthStatement(inv, sec) {
   const rows = [], addClass = (x, rate) => rows.push(chargedClass(x)
-    ? { desc: classDesc(x), status: classLabel(x), hrs: -(+x.hours || 0), rate, amt: -(+x.hours || 0) * rate }
-    : { desc: classDesc(x), status: classLabel(x), hrs: null, rate, amt: null, free: true });
+    ? { desc: classDesc(x), status: classLabel(x), hrs: -(+x.hours || 0), rate, amt: -(+x.hours || 0) * rate, dated: !!x.date }
+    : { desc: classDesc(x), status: classLabel(x), hrs: null, rate, amt: null, free: true, dated: !!x.date });
   const addTotals = (u, rate) => { // the month's timetable totals only (summary file, no dates)
     [['Classes taught', 'Completed', u.taught], ['Late cancellations', 'Cancelled (charged)', u.late], ['Other booked classes', 'Completed', u.pending]]
       .forEach(([d, st, h]) => { if (+h > 0.0001) rows.push({ desc: d, status: st, hrs: -h, rate, amt: -h * rate }); });
@@ -77,7 +77,7 @@ function lastMonthStatement(inv, sec) {
     if (ur) { if (list.length) list.forEach(x => addClass(x, rate)); else addTotals(ur, rate); }
     const usedHrs = r2(-sum(rows, r => r.hrs || 0)), usedAmt = Math.round(-sum(rows, r => r.amt || 0));
     const left = secCreditHours(sec) || (c > 0 && rate ? r2(c / rate) : 0);
-    return { month: pmKey, rate, credits: r2(usedHrs + left), rows, usedHrs, usedAmt, opening: 0, payment: c + usedAmt, balance: c };
+    return { month: pmKey, rate, credits: r2(usedHrs + left), rows, usedHrs, usedAmt, opening: 0, payment: c + usedAmt, balance: c, dated: list.length > 0 };
   }
   const prev = (ledgers()[sec.courseId] || []).filter(x => x.month < inv.month).pop();
   if (!prev) return null;
@@ -90,7 +90,7 @@ function lastMonthStatement(inv, sec) {
     const rest = Math.max(0, (+ps.plannedHours || 0) - plannedClassHours(ps));
     if (rest > 0.001) rows.push({ desc: (ps.classes || []).length ? 'Other booked classes' : 'Booked classes (dates not recorded)', status: 'Completed', hrs: -rest, rate: r, amt: -rest * r });
   }
-  return { month: prev.month, rate, credits: r2(sum(prev.items, x => +x.sec.plannedHours || 0)), rows, usedHrs: r2(prev.chargedHrs), usedAmt: Math.round(prev.charged),
+  return { dated: rows.some(r => r.dated), month: prev.month, rate, credits: r2(sum(prev.items, x => +x.sec.plannedHours || 0)), rows, usedHrs: r2(prev.chargedHrs), usedAmt: Math.round(prev.charged),
     opening: Math.round((+prev.opening || 0) + (+prev.adj || 0)), payment: Math.round(prev.paid), balance: Math.round(prev.closing) };
 }
 const ACT_COLS = '<colgroup><col><col style="width:21%"><col style="width:9%"><col style="width:15%"><col style="width:16%"></colgroup>';
@@ -168,11 +168,18 @@ function receiptDoc(inv) {
 }
 const docHTML = () => { const inv = docInv(); return inv ? (DOC.kind === 'receipt' ? receiptDoc(inv) : invoiceDoc(inv)) : ''; };
 function docFileBase() { const inv = docInv(), s = studentById(inv.studentId); return `${DOC.kind === 'receipt' ? (inv.receiptNo || inv.number) : inv.number}-${(s?.name || '').replace(/\s+/g, '')}`; }
+// in the app only (not on the invoice): subjects whose classes last month have no dates, and the file that brings them
+function noDatesHint(inv) {
+  const miss = (inv.sections || []).filter(sec => { const st = lastMonthStatement(inv, sec); return st && !st.dated; });
+  if (!miss.length) return '';
+  const pm = shiftMonth(inv.month, -1);
+  return `<div class="banner" style="margin-bottom:10px"><b>ยังไม่มีวันที่เรียนของ${esc(thMonthLong(pm))}</b> (${esc(miss.map(s => s.subject).join(', '))}) บิลจึงแสดงแค่ยอดรวม · ไปที่หน้าบิลรายเดือน กด “สร้างบิลจากตารางเรียน” แล้วเลือกไฟล์รายคลาส <b>student-bills-${esc(pm)}-lines.csv</b> (ไฟล์ที่มีวันที่และเวลาเรียนทีละคลาส) แล้วเปิดบิลนี้อีกครั้ง</div>`;
+}
 function renderDocModal() {
   const inv = docInv(); if (!inv) { closeModal(); return toast('ไม่พบเอกสาร'); }
   openModal(`${modalHead(DOC.kind === 'receipt' ? 'ใบเสร็จ (Receipt)' : 'ใบแจ้งค่าเรียน (Tuition Fee Invoice)', esc(docFileBase()))}
     <div class="modal-b"><div class="toolbar"><button class="btn primary" data-act="doc-pdf">${I.dl}ดาวน์โหลด PDF</button><button class="btn" data-act="doc-png">${I.dl}รูป PNG (ส่ง LINE)</button><button class="btn" data-act="doc-copy" data-v="th">${I.copy}ข้อความไทย</button><button class="btn" data-act="doc-copy" data-v="en">${I.copy}ข้อความ EN</button>${DOC.kind === 'invoice' ? `<button class="btn ghost" data-act="inv-edit" data-id="${esc(inv.id)}">แก้ไขบิล</button>` : ''}</div>
-    <div id="doc-out"></div><div class="paper-wrap" id="paper-wrap"><div class="paper-scale" id="paper-scale">${docHTML()}</div></div></div>`, 'wide');
+    ${DOC.kind === 'receipt' ? '' : noDatesHint(inv)}<div id="doc-out"></div><div class="paper-wrap" id="paper-wrap"><div class="paper-scale" id="paper-scale">${docHTML()}</div></div></div>`, 'wide');
   fitPaper();
 }
 function fitPaper() { const w = $('#paper-wrap'), s = $('#paper-scale'); if (!w || !s) return; const p = s.firstElementChild, k = Math.min(1, (w.clientWidth - 32) / 794); s.style.transform = `scale(${k})`; s.style.height = (p.offsetHeight * k) + 'px'; s.style.width = (794 * k) + 'px'; }
