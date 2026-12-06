@@ -36,113 +36,87 @@ function forBlock(inv) {
 const thb = n => `${en(n)} THB`, sthb = n => `${signed(n)} THB`;
 const hr1 = h => { const r = r2(+h || 0); return Number.isInteger(r * 10) ? r.toFixed(1) : String(r); }; // 2.0 · 1.5 · 0.25
 const hrWord = h => { const a = Math.abs(r2(+h || 0)); return `${hr1(h)} ${a > 0 && a <= 1 ? 'hour' : 'hours'}`; };
-const timeRange = c => c.start ? ` (${esc(c.start)}–${esc(c.end)})` : '';
-function yearPair(y) { // ['Year', '12'] · ['Grade', '11'] · ['Level', 'University']
-  const v = String(y || ''), m = v.match(/^Yr\s*(\d+)$/i), g = v.match(/^G(?:rade)?\s*(\d+)$/i);
-  return m ? ['Year', m[1]] : g ? ['Grade', g[1]] : v ? ['Level', /^uni/i.test(v) ? 'University' : v] : null;
-}
-const kvRows = rows => `<div class="kv">${rows.filter(r => r && r[1]).map(([k, v]) => `<span>${k}</span><b>${esc(v)}</b>`).join('')}</div>`;
-function partiesBlock(inv) {
-  const s = studentById(inv.studentId) || {}, acc = accountById(inv.payToAccountId);
-  return `<div class="d-parties inv"><div class="d-box"><div class="lbl">Invoice For</div>${kvRows([['Student', s.name], yearPair(s.year), ['School', s.school], ['Parent', s.parentName]])}</div>
-    <div class="d-box"><div class="lbl">Payable To</div>${acc ? kvRows([['Name', acc.accountName], ['Bank', BANK_LABEL[acc.bank] || acc.bank], ['Account No.', acc.accountNo]]) : '<div class="kv"><span>Account</span><b>–</b></div>'}</div></div>`;
-}
-const PAY_LABEL = { paid: ['Paid', 'paid'], partial: ['Partially Paid', 'partial'] };
-function payStatusTag(inv) {
-  const [txt, cls] = PAY_LABEL[payState(inv)] || ['Unpaid', 'unpaid'];
-  return `<div class="d-status ${cls}">Payment Status: <b>${txt}</b></div><div class="d-req">This invoice is a payment request, not a receipt.</div>`;
-}
-const PLAN_COLS = '<colgroup><col><col style="width:9%"><col style="width:18%"><col style="width:16%"></colgroup>';
-function statementHTML(inv, sec) {
-  const prev = (ledgers()[sec.courseId] || []).filter(x => x.month < inv.month).pop();
-  if (!prev) return '';
-  const pm = enMonth(prev.month), nm = enMonth(inv.month), rows = [];
-  // class by class: from the timetable file of that month, otherwise the classes written on that month's bill
-  let list = prev.usage?.list?.length ? [...prev.usage.list] : [];
-  if (!prev.usage) for (const { sec: ps } of prev.items) {
-    list.push(...(ps.classes || []));
-    const rest = Math.max(0, (+ps.plannedHours || 0) - plannedClassHours(ps));
-    if (rest > 0.001) rows.push(`<tr><td colspan="2">${(ps.classes || []).length ? 'Other booked classes' : 'Booked classes (dates not recorded)'}</td><td>Completed</td><td class="n">${hr1(rest)}</td></tr>`);
-  }
-  list = list.sort((a, b) => `${a.date} ${a.start || ''}`.localeCompare(`${b.date} ${b.start || ''}`));
-  if (!list.length && prev.usage) { // timetable totals only (summary file, no dates)
-    const u = prev.usage, line = (label, st, h) => h > 0.0001 ? `<tr><td colspan="2">${label}</td><td>${st}</td><td class="n">${hr1(h)}</td></tr>` : '';
-    rows.push(line('Classes taught', 'Completed', u.taught), line('Late cancellations', 'Late cancellation (charged)', u.late), line('Other booked classes', 'Completed', u.pending));
-    if (u.cancelled > 0.0001) rows.push(`<tr class="free"><td colspan="2">Cancelled with notice (${hrWord(u.cancelled)})</td><td>Cancelled with notice (credit kept)</td><td class="n">—</td></tr>`);
-  }
-  // the teacher's money in whole baht: prepaid credit − tuition used = balance carried (the lines always add up)
-  const bal = Math.round(prev.closing), used = Math.round(prev.charged), credit = bal + used, pos = bal >= 0;
-  const booked = r2(sum(prev.items, x => +x.sec.plannedHours || 0)); // hours booked (and prepaid) on last month's bill
-  return `<div class="d-cap act">${esc(pm)} Attendance &amp; Credit Summary</div>
-  ${wentLineHTML(list, prev.month)}
-  <table class="d-t sm act">${ST_COLS}<thead><tr><th>Date</th><th>Time</th><th>Status</th><th class="n">Hours</th></tr></thead><tbody>${list.map(attRowHTML).join('') + rows.join('') || `<tr class="free"><td colspan="4">No classes in ${esc(pm)}</td></tr>`}</tbody>
-    <tfoot><tr class="tot"><td colspan="3">Total Hours Used in ${esc(pm)}</td><td class="n">${hr1(prev.chargedHrs)}</td></tr></tfoot></table>
-  <div class="d-explain">The hours used (${en(used)} THB) have been deducted from the prepaid tuition credit.</div>
-  <table class="d-t sm act credit"><colgroup><col><col style="width:31%"></colgroup><thead><tr><th>${esc(pm)} Credit Summary</th><th class="n">Amount</th></tr></thead><tbody>
-    <tr><td>${credit < 0 ? `Outstanding Balance before ${esc(pm)}` : `Prepaid Tuition Credit${booked > 0 ? ` (${hrWord(booked)})` : ''}`}</td><td class="n">${thb(credit)}</td></tr>
-    <tr><td>${esc(pm)} Tuition Used (${hrWord(prev.chargedHrs)})</td><td class="n">${sthb(-used)}</td></tr>
-    <tr class="bal${pos ? '' : ' neg'}"><td>${pos ? `Balance Carried Forward to ${esc(nm)}` : `Outstanding Balance Carried Forward to ${esc(nm)}`}<div class="sub">${pos ? `Credit from ${esc(pm)}, deducted from this subject’s ${esc(nm)} tuition` : `Unpaid balance from ${esc(pm)}, added to this subject’s ${esc(nm)} tuition`}</div></td><td class="n">${thb(bal)}</td></tr></tbody></table>
-`;
-}
-// a bill from the timetable file: last month's classes in this subject, from the class-by-class timetable file imported
-// for that month (ข้อมูลหลัก › นำเข้าข้อมูล, or the bills page's file button), and the hours left over, as the bill's file
-// gives them ("Credit from previous month (hours)")
-const ST_COLS = '<colgroup><col style="width:21%"><col style="width:19%"><col><col style="width:12%"></colgroup>';
-const enWeekDay = iso => toDate(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); // Mon 2 Nov 2026
+/* The invoice, as the school's sample (6 Dec 2026): per subject "Actual Classes Conducted – {last month}" (credit hours
+   at the start, each class at the hourly price, the hours left, last month's payment and the balance carried forward),
+   then "Planned Classes – {this month}", and at the bottom each subject's subtotal, the balances carried forward as one
+   adjustment, and the total. */
 const nowKey = () => { const d = new Date(); return `${isoOf(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 // a class whose time is over counts as completed unless the timetable file recorded a cancellation
 const classOver = x => !!x.date && `${x.date}T${x.end || x.start || '23:59'}` <= nowKey();
 function classLabel(x) {
-  if (x.status === 'late_cancel') return 'Late cancellation (charged)';
-  if (x.status === 'cancelled') return /tutor/i.test(x.note || '') ? 'Cancelled by tutor' : 'Cancelled with notice (credit kept)';
+  if (x.status === 'late_cancel') return 'Cancelled (charged)';
+  if (x.status === 'cancelled') return /tutor/i.test(x.note || '') ? 'Cancelled by tutor' : 'Cancelled (credit kept)';
   if (!classOver(x)) return 'Scheduled';
   return x.status === 'added' ? 'Completed (extra class)' : 'Completed';
 }
 const attended = x => !['late_cancel', 'cancelled'].includes(x.status) && classOver(x);
 const chargedClass = x => (CLASS_STATUS[x.status] || CLASS_STATUS.completed).charge;
-// one class: Mon, 2 Nov 2026 | 20:30–21:30 | Completed | 1.0
-const attRowHTML = x => `<tr class="${attended(x) ? 'went' : chargedClass(x) ? '' : 'free'}"><td>${esc(enWeekDay(x.date))}</td><td>${x.start ? `${esc(x.start)}–${esc(x.end || '')}` : ''}</td><td>${classLabel(x)}</td><td class="n">${chargedClass(x) ? hr1(x.hours) : '—'}</td></tr>`;
-function wentLineHTML(list, ym) {
-  if (!list.length) return '';
-  const went = list.filter(attended), pm = enMonth(ym), h = r2(sum(went, x => +x.hours || 0));
-  return `<div class="d-went"><b>Completed in ${esc(pm)}:</b> ${went.length ? `${went.map(x => esc(toDate(x.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' }))).join(', ')} ${esc(toDate(ym + '-01').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }))} <span>(${went.length} ${went.length === 1 ? 'class' : 'classes'}, ${hrWord(h)})</span>` : 'no classes completed'}</div>`;
-}
-// last month's classes for one course of a bill from the timetable (usage of that month, class by class)
+const byTime = (a, b) => `${a.date} ${a.start || ''}`.localeCompare(`${b.date} ${b.start || ''}`);
+const hn = h => (h < -0.0001 ? '-' : '') + en(Math.abs(r2(+h || 0))); // 4.5 · -2 · -0.5
+const bt = n => signed(Math.round(+n || 0));
+const classDesc = x => `${esc(enDay(x.date))}${x.start ? ` (${esc(x.start)}-${esc(x.end || '')})` : ''}`;
+// last month's classes for one course, from the timetable file imported for that month
 function lastMonthClasses(inv, sec) {
   const pmKey = shiftMonth(inv.month, -1), u = S.usage.find(x => (x.month || x.id) === pmKey), ur = u && u.rows ? u.rows[sec.courseId] : null;
-  const list = ur && Array.isArray(ur.list) ? [...ur.list].sort((a, b) => `${a.date} ${a.start || ''}`.localeCompare(`${b.date} ${b.start || ''}`)) : [];
+  const list = ur && Array.isArray(ur.list) ? [...ur.list].sort(byTime) : [];
   return { pmKey, ur, list, went: list.filter(attended) };
 }
-// a bill from the timetable file: every class booked last month in this subject (from the class-by-class timetable file
-// imported for that month: ข้อมูลหลัก › นำเข้าข้อมูล, or the bills page's file button) with what happened, so parents can
-// check the days attended; then the hours left over, as the bill's file gives them ("Credit from previous month (hours)")
-function creditHTML(inv, sec) {
-  const { pmKey, ur, list } = lastMonthClasses(inv, sec), pm = enMonth(pmKey), nm = enMonth(inv.month);
-  const c = Math.round(+sec.carry || 0), h = secCreditHours(sec);
-  if (!ur && c <= 0) return '';
-  const rows = list.map(attRowHTML);
-  if (ur && !list.length) { // only totals for that month (summary file, no dates)
-    const line = (l, st, v) => +v > 0.0001 ? `<tr><td colspan="2">${l}</td><td>${st}</td><td class="n">${hr1(v)}</td></tr>` : '';
-    rows.push(line('Classes taught', 'Completed', ur.taught), line('Late cancellations', 'Late cancellation (charged)', ur.late), line('Other booked classes', 'Completed', ur.pending));
-    if (+ur.cancelled > 0.0001) rows.push(`<tr class="free"><td colspan="2">Cancelled with notice (${hrWord(ur.cancelled)})</td><td>Cancelled with notice (credit kept)</td><td class="n">—</td></tr>`);
+// what last month looked like for this subject: {month, rate, credits (hours), rows, usedHrs, usedAmt, opening, payment, balance}
+function lastMonthStatement(inv, sec) {
+  const rows = [], addClass = (x, rate) => rows.push(chargedClass(x)
+    ? { desc: classDesc(x), status: classLabel(x), hrs: -(+x.hours || 0), rate, amt: -(+x.hours || 0) * rate }
+    : { desc: classDesc(x), status: classLabel(x), hrs: null, rate, amt: null, free: true });
+  const addTotals = (u, rate) => { // the month's timetable totals only (summary file, no dates)
+    [['Classes taught', 'Completed', u.taught], ['Late cancellations', 'Cancelled (charged)', u.late], ['Other booked classes', 'Completed', u.pending]]
+      .forEach(([d, st, h]) => { if (+h > 0.0001) rows.push({ desc: d, status: st, hrs: -h, rate, amt: -h * rate }); });
+    if (+u.cancelled > 0.0001) rows.push({ desc: `Cancelled with notice (${hrWord(u.cancelled)})`, status: 'Cancelled (credit kept)', hrs: null, rate, amt: null, free: true });
+  };
+  if (fromTimetable(inv)) { // the bill's file gives the hours left; last month's classes come from that month's timetable
+    const { pmKey, ur, list } = lastMonthClasses(inv, sec), c = Math.round(+sec.carry || 0), rate = +sec.rate || 0;
+    if (!ur && c <= 0) return null;
+    if (ur) { if (list.length) list.forEach(x => addClass(x, rate)); else addTotals(ur, rate); }
+    const usedHrs = r2(-sum(rows, r => r.hrs || 0)), usedAmt = Math.round(-sum(rows, r => r.amt || 0));
+    const left = secCreditHours(sec) || (c > 0 && rate ? r2(c / rate) : 0);
+    return { month: pmKey, rate, credits: r2(usedHrs + left), rows, usedHrs, usedAmt, opening: 0, payment: c + usedAmt, balance: c };
   }
-  const used = ur ? r2(list.length ? sum(list.filter(chargedClass), x => +x.hours || 0) : (+ur.taught || 0) + (+ur.late || 0) + (+ur.pending || 0)) : 0;
-  return `<div class="d-cap act">${esc(pm)} ${ur ? 'Attendance &amp; Remaining Hours' : 'Remaining Hours'}</div>
-  ${wentLineHTML(list, pmKey)}
-  <table class="d-t sm act">${ST_COLS}${ur ? `<thead><tr><th>Date</th><th>Time</th><th>Status</th><th class="n">Hours</th></tr></thead><tbody>${rows.join('') || `<tr class="free"><td colspan="4">No classes booked in ${esc(pm)}</td></tr>`}</tbody>` : ''}
-    <tfoot>${ur ? `<tr class="tot"><td colspan="3">Total Hours Used in ${esc(pm)}</td><td class="n">${hr1(used)}</td></tr>` : ''}
-    <tr class="tot rem"><td colspan="3">Hours Remaining, carried forward to ${esc(nm)}<div class="sub">${c > 0 ? `${h ? `${hrWord(h)} × ${en(sec.rate)} = ` : ''}${en(c)} THB, deducted from this subject’s ${esc(nm)} tuition` : 'No unused hours from ' + esc(pm)}</div></td><td class="n">${c > 0 ? (h ? hr1(h) : '—') : '0.0'}</td></tr></tfoot></table>
+  const prev = (ledgers()[sec.courseId] || []).filter(x => x.month < inv.month).pop();
+  if (!prev) return null;
+  const course = courseById(sec.courseId) || {};
+  const rate = prev.rate || realRate(course, +(prev.items.find(x => +x.sec.rate > 0)?.sec.rate) || courseRate(course));
+  if (prev.usage) { if (prev.usage.list?.length) [...prev.usage.list].sort(byTime).forEach(x => addClass(x, rate)); else addTotals(prev.usage, rate); }
+  else for (const { sec: ps } of prev.items) { // no timetable that month: the classes written on that month's bill
+    const r = realRate(course, ps.rate);
+    [...(ps.classes || [])].sort(byTime).forEach(x => addClass(x, r));
+    const rest = Math.max(0, (+ps.plannedHours || 0) - plannedClassHours(ps));
+    if (rest > 0.001) rows.push({ desc: (ps.classes || []).length ? 'Other booked classes' : 'Booked classes (dates not recorded)', status: 'Completed', hrs: -rest, rate: r, amt: -rest * r });
+  }
+  return { month: prev.month, rate, credits: r2(sum(prev.items, x => +x.sec.plannedHours || 0)), rows, usedHrs: r2(prev.chargedHrs), usedAmt: Math.round(prev.charged),
+    opening: Math.round((+prev.opening || 0) + (+prev.adj || 0)), payment: Math.round(prev.paid), balance: Math.round(prev.closing) };
+}
+const ACT_COLS = '<colgroup><col><col style="width:21%"><col style="width:9%"><col style="width:15%"><col style="width:16%"></colgroup>';
+const PLAN_COLS = '<colgroup><col><col style="width:9%"><col style="width:15%"><col style="width:16%"></colgroup>';
+function actualHTML(inv, sec) {
+  const st = lastMonthStatement(inv, sec); if (!st) return '';
+  const pm = enMonth(st.month);
+  const body = st.rows.map(r => `<tr${r.free ? ' class="free"' : ''}><td>${r.desc}</td><td>${r.status}</td><td class="n">${r.hrs === null ? '—' : hn(r.hrs)}</td><td class="n">${en(r.rate)}</td><td class="n">${r.amt === null ? '—' : bt(r.amt)}</td></tr>`).join('');
+  return `<div class="d-cap act">Actual Classes Conducted – ${esc(pm)}</div>
+  <table class="d-t sm act">${ACT_COLS}<thead><tr><th>Description</th><th>Status</th><th class="n">Hr.</th><th class="n">Unit price</th><th class="n">Total price</th></tr></thead>
+    <tbody><tr class="cred"><td>Credits Hr.</td><td></td><td class="n">${hn(st.credits)}</td><td></td><td></td></tr>${body}</tbody>
+    <tfoot><tr><td>Remaining Credits Hr.</td><td></td><td class="n">${hn(st.credits - st.usedHrs)}</td><td class="n">Subtotal</td><td class="n">${bt(-st.usedAmt)}</td></tr>
+    ${st.opening ? `<tr><td colspan="4">Balance brought forward from ${esc(enMonth(shiftMonth(st.month, -1)))}</td><td class="n">${bt(st.opening)}</td></tr>` : ''}
+    <tr><td colspan="4">${esc(pm)} payment</td><td class="n">${bt(st.payment)}</td></tr>
+    <tr class="bcf"><td colspan="4">${esc(pm)} Tuition Statement &amp; Balance Carry Forward</td><td class="n">${bt(st.balance)}</td></tr></tfoot></table>
 `;
 }
 function planHTML(inv, sec) {
-  const planned = (sec.classes || []).filter(c => c.planned);
+  const planned = (sec.classes || []).filter(c => c.planned).sort(byTime);
   const rest = r2((+sec.plannedHours || 0) - plannedClassHours(sec));
-  const rows = planned.map(c => `<tr><td>${esc(enDay(c.date))}${timeRange(c)}</td><td class="n">${hr1(c.hours)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(c.hours * sec.rate)}</td></tr>`);
-  if (rest > 0.001) rows.push(`<tr><td>${planned.length ? 'Additional Booked Hours' : 'Booked Tuition Hours'}</td><td class="n">${hr1(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(rest * sec.rate)}</td></tr>`);
-  if (rest < -0.001) rows.push(`<tr><td>Adjustment to booked hours</td><td class="n">${hr1(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${en(rest * sec.rate)}</td></tr>`);
-  return `<div class="d-cap plan">${esc(enMonth(inv.month))} Planned Classes</div>
-  <table class="d-t sm plan">${PLAN_COLS}<thead><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate per Hour (THB)</th><th class="n">Amount (THB)</th></tr></thead><tbody>${rows.join('')}</tbody>
-  <tfoot><tr class="tot"><td>Total Planned Hours</td><td class="n">${hr1(sec.plannedHours)}</td><td></td><td class="n">${en(secSub(sec))}</td></tr></tfoot></table>
+  const rows = planned.map(c => `<tr><td>${classDesc(c)}</td><td class="n">${hn(c.hours)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(c.hours * sec.rate)}</td></tr>`);
+  if (rest > 0.001) rows.push(`<tr><td>${planned.length ? 'Other booked hours' : 'Booked hours'} (schedule to be confirmed)</td><td class="n">${hn(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(rest * sec.rate)}</td></tr>`);
+  if (rest < -0.001) rows.push(`<tr><td>Adjustment to booked hours</td><td class="n">${hn(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(rest * sec.rate)}</td></tr>`);
+  return `<div class="d-cap plan">Planned Classes – ${esc(enMonth(inv.month))}</div>
+  <table class="d-t sm plan">${PLAN_COLS}<thead><tr><th>Description</th><th class="n">Hr.</th><th class="n">Unit price</th><th class="n">Total price</th></tr></thead><tbody>${rows.join('')}</tbody>
+  <tfoot><tr><td>Total hr.</td><td class="n">${hn(sec.plannedHours)}</td><td class="n">Subtotal</td><td class="n">${bt(secSub(sec))}</td></tr></tfoot></table>
 `;
 }
 // Notes are left for the admin to write per invoice: only the invoice's own note is printed (no automatic lines)
@@ -150,26 +124,29 @@ function invoiceNotes(inv) {
   const t = String(inv.note || '').trim();
   return t ? [esc(t)] : [];
 }
-function paySummary(inv) {
-  const secs = inv.sections || [], multi = secs.length > 1, m = enMonth(inv.month), pm = enMonth(shiftMonth(inv.month, -1));
-  const total = invTotal(inv), paid = invPaid(inv), row = (k, v, cls = '') => `<div class="ps-r${cls}"><span>${k}</span><span>${v}</span></div>`;
-  const carryRow = s => { const c = Math.round(+s.carry || 0), h = secCreditHours(s); return c > 0 ? row(`Less: Credit Carried Forward from ${esc(pm)}${h ? ` (${hrWord(h)})` : ''}`, sthb(-c)) : c < 0 ? row(`Add: Outstanding Balance from ${esc(pm)}`, thb(-c)) : ''; };
-  const body = multi
-    ? secs.map(s => { const c = Math.round(+s.carry || 0); return `<div class="ps-g">${esc(s.subject)} – ${esc(tName(s.teacherId))}</div>${row(`${esc(m)} Tuition`, thb(secSub(s)))}${carryRow(s)}${row('Subtotal', thb(secSub(s) - c), ' sub')}`; }).join('')
-    : row(`${esc(m)} Tuition`, thb(invSub(inv))) + (secs[0] ? carryRow(secs[0]) : '');
-  return `<div class="d-paysum"><div class="ps-h">Payment Summary</div>${body}
-    ${(inv.extras || []).map(x => row(esc(x.label), sthb(x.amount))).join('')}
-    <div class="ps-total"><span>TOTAL AMOUNT DUE</span><span>${thb(Math.max(0, total))}</span></div>
-    ${total < -0.005 ? row('Credit remaining after this invoice', thb(-total)) : ''}
-    ${paid > 0.005 && total > 0.005 ? row('Paid to date', thb(paid)) + (total - paid > 0.5 ? row('<b>Balance due</b>', `<b>${thb(total - paid)}</b>`) : '') : ''}</div>`;
+function totalsHTML(inv) {
+  const secs = inv.sections || [], total = invTotal(inv), paid = invPaid(inv), row = (k, v) => `<div class="tr"><span>${k}</span><span>${v}</span></div>`;
+  const twice = s => secs.filter(x => x.subject === s.subject).length > 1;
+  const adj = -Math.round(sum(secs, s => +s.carry || 0));
+  return `<div class="d-tot">${secs.map(s => row(`${esc(s.subject)}${twice(s) ? ` (${esc(tName(s.teacherId))})` : ''} subtotal`, bt(secSub(s)))).join('')}
+    ${adj ? row('Adjustments (balance carried forward)', bt(adj)) : ''}
+    ${(inv.extras || []).map(x => row(esc(x.label), bt(x.amount))).join('')}
+    <div class="tr gt"><span>Total Amount Due</span><span>฿${en(Math.max(0, Math.round(total)))}</span></div>
+    ${total < -0.5 ? row('Credit remaining after this invoice', bt(-total)) : ''}
+    ${paid > 0.005 && total > 0.005 ? row('Paid to date', bt(paid)) + (total - paid > 0.5 ? row('<b>Balance due</b>', `<b>${bt(total - paid)}</b>`) : '') : ''}</div>`;
+}
+function partiesBlock(inv) {
+  const s = studentById(inv.studentId) || {}, acc = accountById(inv.payToAccountId);
+  return `<div class="d-parties"><div class="d-box"><div class="lbl">Invoice for</div><b>${esc(s.name || '')}</b>${s.year ? `<div>${esc(yearEn(s.year))}</div>` : ''}${s.school ? `<div>${esc(s.school)}</div>` : ''}</div>
+    <div class="d-box"><div class="lbl">Payable to</div>${acc ? `<b>${esc(acc.accountName || '')}</b><div>${esc(BANK_LABEL[acc.bank] || acc.bank || '')}</div><div>${esc(acc.accountNo || '')}</div>` : '<b>–</b>'}</div></div>`;
 }
 function invoiceDoc(inv) {
   const notes = invoiceNotes(inv);
   return `<div class="paper auto inv">
-    ${headBlock('Tuition Fee Invoice', [['Invoice No.', inv.number], ['Invoice Date', enDate(inv.issueDate)], ['Payment Due Date', enDate(inv.dueDate)]], '<div class="d-req">This invoice is a payment request, not a receipt.</div>')}
+    ${headBlock('Tuition Fee Invoice', [['Invoice #', inv.number], ['Submitted on', enDate(inv.issueDate)], ['Due date', enDate(inv.dueDate)]])}
     ${partiesBlock(inv)}
-    ${(inv.sections || []).map(sec => `<div class="d-sec"><div class="d-sec-h"><b>${esc(sec.subject)} ${esc(tName(sec.teacherId))}</b><div class="d-sec-meta">${secQual(sec) ? `<div><i>Level</i><span>${esc(secQual(sec))}</span></div>` : ''}<div><i>Month</i><span>${esc(enMonthYear(inv.month))}</span></div><div><i>Rate</i><span>${en(sec.rate)} THB per hour</span></div></div></div>${fromTimetable(inv) ? creditHTML(inv, sec) : statementHTML(inv, sec)}${planHTML(inv, sec)}</div>`).join('')}
-    <div class="d-sum">${notes.length ? `<div class="d-remark"><div class="lbl">Notes</div>${notes.map(n => `<div>${n}</div>`).join('')}</div>` : '<div></div>'}${paySummary(inv)}</div>
+    ${(inv.sections || []).map(sec => `<div class="d-sec"><div class="d-sec-h"><b>${esc(sec.subject)} ${esc(tName(sec.teacherId))}</b><span>${[secQual(sec), enMonthYear(inv.month), `${en(sec.rate)} THB / hr`].filter(Boolean).map(esc).join(' · ')}</span></div>${actualHTML(inv, sec)}${planHTML(inv, sec)}</div>`).join('')}
+    <div class="d-sum">${notes.length ? `<div class="d-remark"><div class="lbl">Notes</div>${notes.map(n => `<div>${n}</div>`).join('')}</div>` : '<div></div>'}${totalsHTML(inv)}</div>
     <div class="d-foot">${esc(S.settings.schoolName || 'Morpheus Academy')} · Thank you</div></div>`;
 }
 function receiptDoc(inv) {
