@@ -66,18 +66,6 @@ function newStudentHTML() {
       <label class="f">Qualification${qualSelect('data-ns="qualId"', n.board, n.qualId)}</label>
       <label class="f">ผู้ปกครอง / เบอร์โทร (ไม่บังคับ)<input class="input" data-ns="parentName" value="${esc(n.parentName || '')}"></label></div></div>`;
 }
-// a subject added here that the student has no course for: the course is made when the bill is saved
-function newSecHTML(sec, si) {
-  const board = edBoard();
-  return `<div class="sect">
-    <h3><span>${esc(secLabel(sec))} <span class="tag">วิชาใหม่</span></span><span class="toolbar"><label class="small" style="display:flex;align-items:center;gap:6px">Qualification ${qualSelect(`data-nq="${si}" style="width:auto"`, board, sec._new.qualId)}</label>
-      ${rateInput(sec, si)}<button class="btn ghost sm" data-act="sec-del" data-i="${si}">เอาออก</button></span></h3>
-    ${sec._new.qualId || sec.rate ? '' : '<div class="warn-t small">เลือก Qualification หรือใส่ราคาต่อชั่วโมง</div>'}
-    ${secWordsHTML(sec, si)}
-    <div class="sub-h">เดือนนี้ (${esc(thMonthLong(ED.d.month))}) · Planned Classes</div>
-    ${classesHTML(sec, si)}
-  </div>`;
-}
 function invoiceEditor(id, month, studentId) {
   const src = id ? S.invoices.find(i => i.id === id) : null;
   const m = src ? src.month : (month || nextBillingMonth());
@@ -85,21 +73,24 @@ function invoiceEditor(id, month, studentId) {
   ED = { kind: 'invoice', id: src ? src.id : null, d, wasDraft: !src || src.status === 'draft', baseAt: (src && src.editedAt) || '', newStu: null, add: null };
   ED.stuText = d.studentId && studentById(d.studentId) ? stuPick(studentById(d.studentId)) : '';
   if (ED.wasDraft && !fromTimetable(d)) applyDraftPrices(d);
-  if (!src && d.studentId) fillSections(); else autoClasses(d);
-  openModal(invoiceHTML(), 'wide'); bindInvoice();
+  if (!src && d.studentId) fillSections();
+  openModal(invoiceHTML(), 'wide'); bindInvoice(); fitAll($('#ed-paper'));
 }
 function fillSections() {
   const d = ED.d; d.sections = coursesOf(d.studentId).filter(c => c.active !== false).map(c => newSection(c, d.month));
   d.payToAccountId = defaultPayTo(d.sections);
-  autoClasses(d);
 }
-// the days booked for this month, as the uploaded class-by-class timetable has them, shown to edit when the bill has none;
-// left untouched they are not stored on the bill (the invoice reads them from the timetable)
-function autoClasses(d) {
+/* The editor shows the classes the invoice shows, to change them: this month's booked days (blue) from the uploaded
+   class-by-class timetable when the bill has none, and last month's classes (green). Left unchanged they are not stored
+   on the bill (the invoice keeps reading the timetable). */
+function edInit(d) {
   for (const sec of d.sections || []) {
-    if ((sec.classes || []).length || !sec.courseId) continue;
-    const u = usageOf(sec.courseId, d.month);
-    if (u && u.list && u.list.length) { sec.classes = JSON.parse(JSON.stringify(u.list)).map(c => ({ note: '', ...c, planned: true })); sec._clsAuto = true; }
+    if (sec._edInit) continue; sec._edInit = true;
+    if (!(sec.classes || []).length && !sec.noDates && sec.courseId) {
+      const u = usageOf(sec.courseId, d.month);
+      if (u && u.list && u.list.length) { sec.classes = JSON.parse(JSON.stringify(u.list)).map(c => ({ note: '', ...c, planned: true })); sec._clsAuto = true; }
+    }
+    if (!Array.isArray(sec.prevClasses)) { sec.prevClasses = prevSourceClasses(d, sec); sec._prevAuto = true; }
   }
 }
 // last month's classes as the invoice shows them, to edit on this bill
@@ -110,39 +101,166 @@ function prevSourceClasses(d, sec) {
   const prev = sec.courseId ? (ledgers()[sec.courseId] || []).find(x => x.month === pm) : null;
   return prev ? JSON.parse(JSON.stringify(prev.items.flatMap(({ sec: ps }) => ps.classes || []))) : [];
 }
-function syncPlanned(sec) { if (ED.wasDraft && !fromTimetable(ED.d) && (sec.classes || []).some(c => c.planned)) sec.plannedHours = r2(plannedClassHours(sec)); } // a bill from the file keeps the file's booked hours
+// booked hours with no date yet: the "Booked hours (schedule to be confirmed)" line
+const restOf = sec => Math.max(0, r2((+sec.plannedHours || 0) - bookedRowHours(sec)));
+// a booked class changed: the bill's booked hours follow its classes; the hours without a date stay as they were unless
+// fn returns what they become
+function editPlan(sec, fn) {
+  const keep0 = restOf(sec); sec.classes ||= [];
+  const r = fn(keep0), keep = r === undefined ? keep0 : Math.max(0, r);
+  sec._clsAuto = false; sec.classes.forEach(c => { c.planned = true; });
+  if (sec.classes.length) delete sec.noDates; else sec.noDates = true; // no booked days: the timetable's are not shown either
+  sec.plannedHours = r2(bookedRowHours(sec) + keep);
+}
+// "5 Nov (15:00-17:00)", "Thu 5 Nov 15:00–17:00", "5 พ.ย.", "5/11", "2026-11-05", "5": a class's day and time typed on the
+// bill; the year is the one nearest the bill's month (Thai month names: MON_TH, planner.js)
+const MON_EN = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+function parseClassDesc(v, month) {
+  const s = String(v || '').trim(); if (!s) return null;
+  const tm = s.match(/(\d{1,2})[:.](\d{2})\s*(?:-|–|—|to|ถึง)\s*(\d{1,2})[:.](\d{2})/i);
+  const rest = (tm ? s.replace(tm[0], ' ') : s).replace(/[(),]/g, ' ').replace(/^\s*(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\s*/i, '').replace(/\s+/g, ' ').trim();
+  let y = 0, mo = 0, dd = 0, m;
+  if ((m = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) [y, mo, dd] = [+m[1], +m[2], +m[3]];
+  else if ((m = rest.match(/^(\d{1,2})\s*([a-z]{3,}|[ก-๙.]+)\.?(?:\s+(\d{4}))?$/i))) { const w = m[2].toLowerCase().replace(/\./g, ''); mo = MON_EN[w.slice(0, 3)] || MON_TH[w] || 0; dd = +m[1]; y = m[3] ? +m[3] : 0; if (y > 2400) y -= 543; }
+  else if ((m = rest.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/))) [dd, mo, y] = [+m[1], +m[2], m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : 0];
+  else if ((m = rest.match(/^(\d{1,2})$/))) [dd, mo] = [+m[1], +month.slice(5, 7)];
+  else return null;
+  if (!mo) return null;
+  if (!y) { const y0 = +month.slice(0, 4), base = y0 * 12 + +month.slice(5, 7); y = [y0 - 1, y0, y0 + 1].sort((a, b) => Math.abs(a * 12 + mo - base) - Math.abs(b * 12 + mo - base))[0]; }
+  if (mo > 12 || dd < 1 || dd > monthDays(`${y}-${pad(mo)}`)) return null;
+  return { date: `${y}-${pad(mo)}-${pad(dd)}`, start: tm ? `${pad(tm[1])}:${tm[2]}` : '', end: tm ? `${pad(tm[3])}:${tm[4]}` : '' };
+}
+const numIn = v => { const n = parseFloat(String(v ?? '').replace(/[,\s฿]/g, '')); return isFinite(n) ? n : 0; };
+function setClassField(x, f, v, month) {
+  if (f === 'desc') {
+    const r = parseClassDesc(v, month), t = String(v || '').trim();
+    if (r) { const was = `${x.start || ''}-${x.end || ''}`; Object.assign(x, r); delete x.desc; if (r.start && r.end && `${r.start}-${r.end}` !== was) x.hours = spanHours(r.start, r.end); }
+    else if (t) x.desc = t; else delete x.desc;
+  } else if (f === 'hours') x.hours = Math.abs(numIn(v));
+  else if (f === 'rate' || f === 'amt') { if (String(v).trim() === '') delete x[f]; else x[f] = Math.abs(numIn(v)); }
+  else if (f === 'status') { x.status = v; if (v !== 'other') delete x.statusText; if (v !== 'tutor_cancel' && /tutor/i.test(x.note || '')) x.note = ''; }
+  else if (f === 'statusText') x.statusText = v;
+}
+// one field of the bill changed (data-k: f.* bill, s.{i}.* subject, pc.{i}.{j}.* last month's class, c.{i}.{j}.* booked
+// class, x.{i}.* adjustment); true when the bill must be drawn again
+function edSet(k, v) {
+  const d = ED.d, p = k.split('.'), sec = ['s', 'pc', 'c'].includes(p[0]) ? d.sections[+p[1]] : null;
+  if (p[0] === 'f') {
+    const f = p[1];
+    if (f === 'issueDate' || f === 'dueDate') { const r = parseClassDesc(v, d.month); if (r) d[f] = r.date; else toast('พิมพ์วันที่แบบ 1 December 2026'); }
+    else if (f === 'billName' || f === 'billYear') { if (String(v).trim()) d[f] = v; else delete d[f]; }
+    else d[f] = f === 'number' ? String(v).trim() : v;
+    return f === 'payToAccountId';
+  }
+  if (p[0] === 'x') { const x = d.extras[+p[1]]; if (p[2] === 'amount') x.amount = numIn(v); else x.label = v; return false; }
+  if (p[0] === 's') {
+    const f = p[2];
+    if (f === 'subject' || f === 'qual') sec[f] = v;
+    else if (f === 'teacherId') { sec.teacherId = v; return true; }
+    else if (f === 'planLabel') { if (String(v).trim()) sec.planLabel = v; else delete sec.planLabel; }
+    else if (f === 'rate') { sec.rate = numIn(v); sec.rateManual = true; }
+    else if (f === 'rest') sec.plannedHours = r2(bookedRowHours(sec) + Math.abs(numIn(v)));
+    else if (f === 'carry') sec.carry = numIn(v);
+    else if (['prevCredits', 'prevPaid', 'prevOpening'].includes(f)) { if (String(v).trim() === '') delete sec[f]; else sec[f] = numIn(v); if (f !== 'prevCredits') carryFromPrev(sec); }
+    return false;
+  }
+  const f = p[3];
+  if (p[0] === 'pc') { setClassField(sec.prevClasses[+p[2]], f, v, shiftMonth(d.month, -1)); sec._prevAuto = false; carryFromPrev(sec); }
+  else { // a class added in this editor takes its hours from the booked hours that had no date
+    const x = sec.classes[+p[2]], h0 = +x.hours || 0;
+    editPlan(sec, keep => { setClassField(x, f, v, d.month); if (x._fresh) return keep - ((+x.hours || 0) - h0); });
+  }
+  return f === 'status';
+}
+// last month's classes or payment changed: the balance they add up to becomes this bill's carried amount
+function carryFromPrev(sec) { const st = lastMonthStatement(ED.d, sec); if (st) sec.carry = st.auto; }
+// a field sized to its words (the subject, level and price in a subject's heading)
+let FIT_SPAN = null;
+function fitIn(el) { // measured in the page, so the width follows whichever font the browser is really using
+  const s = FIT_SPAN ||= Object.assign(document.createElement('span'), { ariaHidden: 'true' });
+  if (!s.isConnected) { s.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre'; document.body.appendChild(s); }
+  const cs = getComputedStyle(el); for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing']) s.style[k] = cs[k];
+  s.textContent = el.value || el.placeholder || '';
+  el.style.width = `${Math.ceil(s.getBoundingClientRect().width) + (el.list ? 34 : 12)}px`; // a list field keeps room for its arrow
+}
+const fitAll = root => root && root.querySelectorAll('.ein.grow').forEach(fitIn);
+function edField(t, ev) {
+  const k = t.dataset.k, sel = t.tagName === 'SELECT', desc = /\.desc$|Date$/.test(k);
+  if (t.classList.contains('grow')) fitIn(t);
+  if (sel || desc) { if (ev !== 'change') return; return refreshPaper(edSet(k, t.value) || sel, t); }
+  if (ev === 'input') return refreshPaper(edSet(k, t.value));
+  refreshPaper(false, t); // the field was left: show the number as the bill prints it
+}
+/* Draw the bill again after a change. While the same fields are on it, only the worked-out numbers and the other fields
+   are updated, so the field being typed in keeps its caret; otherwise it is drawn anew and that field gets focus back. */
+function refreshPaper(full, force) {
+  const host = $('#ed-paper'); if (!host || !ED) return;
+  const html = invoiceDoc(ED.d, true), tpl = document.createElement('div'); tpl.innerHTML = html;
+  const keys = el => [...el.querySelectorAll('[data-k],[data-calc]')].map(x => x.dataset.k || '=' + x.dataset.calc).sort().join('|');
+  const a = document.activeElement, mine = a && a.dataset && a.dataset.k && host.contains(a);
+  if (full || keys(host) !== keys(tpl)) {
+    const was = mine ? { k: a.dataset.k, v: a.value, s: a.selectionStart, e: a.selectionEnd, typing: a.tagName !== 'SELECT' && a !== force } : null;
+    host.innerHTML = html;
+    const n = was && host.querySelector(`[data-k="${CSS.escape(was.k)}"]`);
+    if (n) { if (was.typing) n.value = was.v; n.focus({ preventScroll: true }); if (was.typing) try { n.setSelectionRange(was.s, was.e); } catch (e) { /* not a text field */ } }
+  } else {
+    const fresh = new Map([...tpl.querySelectorAll('[data-k]')].map(x => [x.dataset.k, x]));
+    host.querySelectorAll('[data-k]').forEach(el => {
+      const f = fresh.get(el.dataset.k); if (!f) return;
+      if (el !== a || el === force) { if (el.value !== f.value) el.value = f.value; if (el.className !== f.className) el.className = f.className; el.title = f.title; }
+      if (el.placeholder !== f.placeholder) el.placeholder = f.placeholder;
+    });
+    const calcs = new Map([...tpl.querySelectorAll('[data-calc]')].map(x => [x.dataset.calc, x.innerHTML]));
+    host.querySelectorAll('[data-calc]').forEach(el => { const h = calcs.get(el.dataset.calc); if (h !== undefined && el.innerHTML !== h) el.innerHTML = h; });
+  }
+  fitAll(host);
+  const due = $('#ed-due'); if (due) due.textContent = `${baht(invPaid(ED.d))} / ${baht(invTotal(ED.d))}`;
+}
+// the editor's own controls drawn inside the bill (never printed)
+function edSecBar(inv, sec, si) {
+  const cc = courseById(sec.courseId), cq = cc ? courseQual(cc) : null, cur = cc ? courseRate(cc) : null;
+  const own = (Array.isArray(sec.prevClasses) && !sec._prevAuto) || hasV(sec.prevPaid);
+  const live = sec.courseId ? balanceBefore(sec.courseId, inv.month) : 0, drift = sec.courseId && !fromTimetable(inv) && !own && Math.abs(live - (+sec.carry || 0)) > 0.5;
+  const hint = sec._new ? `<span class="tag">วิชาใหม่</span>${sec._new.qualId || sec.rate ? '' : ' <span class="warn-t">เลือก Qualification หรือใส่ราคาต่อชั่วโมง</span>'}`
+    : fromTimetable(inv) ? `<span>ราคาและเครดิตจากตารางเรียน${inv.srcFile ? ' · ' + esc(inv.srcFile) : ''}</span>`
+    : !cq ? '<span class="warn-t">วิชานี้ยังไม่ได้เลือก Qualification</span>'
+    : inv.status !== 'draft' && Math.abs(cur - (+sec.rate || 0)) > 0.01 ? `<span class="warn-t">ราคาตอนออกบิล · ${esc(cq.name)} ตอนนี้ ${fmt(cur)}</span> <button class="ed-add" data-act="rate-refresh" data-i="${si}">ใช้ราคาปัจจุบัน</button>` : '';
+  return `<div class="ed-only ed-bar"><span>${hint}${drift ? ` <span class="warn-t">ยอดยกมาตอนนี้ ${baht(live)}</span> <button class="ed-add" data-act="carry-refresh" data-i="${si}">ใช้ยอดล่าสุด</button>` : ''}</span><button class="ed-add del" data-act="sec-del" data-i="${si}">เอาวิชานี้ออกจากบิล</button></div>`;
+}
+function edPrevTools(inv, sec, si, st) {
+  const undated = st.rows.some(r => r.ci === undefined);
+  return `<div class="ed-only ed-tools"><button class="ed-add" data-act="pcls-row" data-i="${si}">+ เพิ่มคลาส</button>${sec._prevAuto ? '' : `<button class="ed-add" data-act="pcls-reset" data-i="${si}">ใช้ตามตารางเรียน</button>`}${undated ? '<span>ยอดรวมจากตารางเรียน (ไม่มีวันที่) · เพิ่มคลาสทีละวันแทนได้</span>' : ''}</div>`;
+}
+function edPlanTools(inv, sec, si, rest) {
+  const k = `s.${si}`, rowsH = bookedRowHours(sec), u = sec.courseId ? usageOf(sec.courseId, inv.month) : null, h = u ? usageHours(u) : 0;
+  const over = (sec.classes || []).length && rest < -0.01 ? `<span class="warn-t">วันที่ที่ลงไว้รวม ${fmt(rowsH)} ชม. มากกว่าชั่วโมงที่จอง ${fmt(sec.plannedHours)} ชม.</span> <button class="ed-add" data-act="use-class-hours" data-i="${si}">คิดตามวันที่ (${fmt(rowsH)} ชม.)</button>` : '';
+  const fromU = u && !fromTimetable(inv) && Math.abs(h - (+sec.plannedHours || 0)) > 0.01 ? `<span>ตารางเรียนจอง ${fmt(h)} ชม.</span> <button class="ed-add" data-act="hours-from-usage" data-i="${si}">ใช้ ${fmt(h)} ชม. ตามตาราง</button>` : '';
+  return `<div class="ed-only ed-tools"><button class="ed-add" data-act="cls-row" data-i="${si}">+ เพิ่มวันเรียน</button>
+    <span class="wk">เพิ่มทุก<select id="wk-${si}" aria-label="วันในสัปดาห์">${WEEKDAYS.map((w, i) => opt(i, w, i === 3)).join('')}</select><select id="wks-${si}" aria-label="เวลาเริ่ม"><option value="">เริ่ม</option>${DAY_TIMES.map(t => opt(t, t)).join('')}</select>–<select id="wke-${si}" aria-label="เวลาเลิก"><option value="">เลิก</option>${DAY_TIMES.map(t => opt(t, t)).join('')}</select><button class="ed-add" data-act="cls-weekly" data-i="${si}">ทั้งเดือน</button></span>
+    ${rowsH && rest <= 0.001 ? `<button class="ed-add" data-act="rest-add" data-i="${si}">+ ชั่วโมงที่ยังไม่ลงวัน</button>` : ''}${calc(k + '.warn', over)}${fromU}</div>`;
+}
+function edAddSubject(inv) {
+  const s = studentById(inv.studentId); if (!s && !ED.newStu) return '';
+  const others = s ? coursesOf(s.id).filter(c => !inv.sections.some(x => x.courseId === c.id)) : [];
+  return `<div class="ed-only ed-addsec">${others.length ? `<div class="toolbar"><select class="input" id="add-course" style="width:auto">${others.map(c => opt(c.id, `${c.subject} · ${tName(c.teacherId)}`)).join('')}</select><button class="btn sm" data-act="sec-add">${I.plus}เพิ่มวิชาที่เรียนอยู่</button></div>` : ''}
+    ${newSubjectHTML()}${s ? `<div><button class="btn ghost sm" data-act="student-edit" data-id="${esc(s.id)}">จัดการวิชาของนักเรียน</button></div>` : ''}</div>`;
+}
 function invoiceHTML() {
-  const d = ED.d, s = studentById(d.studentId);
+  const d = ED.d, s = studentById(d.studentId); edInit(d);
   const stuOpts = [...S.students].filter(x => x.active !== false).sort((a, b) => a.name.localeCompare(b.name)).map(x => `<option value="${esc(stuPick(x))}"></option>`).join('');
-  const others = s ? coursesOf(s.id).filter(c => !d.sections.some(x => x.courseId === c.id)) : [];
   const total = invTotal(d), paid = invPaid(d);
-  return `${modalHead(ED.id ? `บิล ${esc(d.number)} · ${esc(thMonthLong(d.month))}` : `บิลใหม่ · ${esc(thMonthLong(d.month))}`, d.source ? esc(d.source) : '')}
+  const who = s ? `<div class="muted small">${esc([s.name, yearEn(s.year), BOARDS[stuBoard(s)], s.school].filter(Boolean).join(' · '))}${s.parentName ? ' · ผู้ปกครอง ' + esc(s.parentName) : ''}</div>` : '';
+  return `${modalHead(ED.id ? `แก้ไขบิล ${esc(d.number)} · ${esc(thMonthLong(d.month))}` : `บิลใหม่ · ${esc(thMonthLong(d.month))}`, d.source ? esc(d.source) : '')}
   <div class="modal-b">
-    <div class="sect"><div class="grid4">
-      <label class="f">นักเรียน<input class="input" list="stu-dl" data-f="stuText" value="${esc(ED.id && s ? stuPick(s) : ED.stuText || '')}" placeholder="พิมพ์ชื่อ หรือเลือกจากรายชื่อ" autocomplete="off" ${ED.id ? 'disabled' : ''}><datalist id="stu-dl">${stuOpts}</datalist></label>
-      <label class="f">บิลของเดือน<input class="input" type="month" data-f="month" value="${esc(d.month)}" ${ED.id ? 'disabled' : ''}></label>
-      <label class="f">Submitted on<input class="input" type="date" data-f="issueDate" value="${esc(d.issueDate || '')}"></label>
-      <label class="f">Due date<input class="input" type="date" data-f="dueDate" value="${esc(d.dueDate || '')}"></label></div>
-      ${s ? `<div class="muted small">${esc([yearEn(s.year), BOARDS[stuBoard(s)], s.school].filter(Boolean).join(' · '))}${s.parentName ? ' · ผู้ปกครอง ' + esc(s.parentName) : ''}</div>` : ED.newStu ? newStudentHTML() : `<div class="muted small">${ED.stuAmb ? `<span class="warn-t">มีนักเรียนชื่อ ${esc(ED.stuAmb)} หลายคน เลือกจากรายชื่อ</span> · ` : ''}เลือกนักเรียนแล้วระบบจะดึงวิชาที่เรียนอยู่ พร้อมเครดิตหรือยอดค้างจากเดือนก่อนมาให้ · ชื่อที่ไม่มีในรายชื่อ (เช่น มาทดลองเรียน) พิมพ์ได้เลย</div>`}
-      ${s || ED.newStu || ED.id ? `<div class="grid3 bill-words">
-        <label class="f">เลขที่บิล (Invoice #)<input class="input" data-f="number" value="${esc(d.number || '')}" placeholder="ออกให้เองตอนบันทึก"></label>
-        <label class="f">ชื่อบนบิล (Invoice for)<input class="input" data-f="billName" value="${esc(d.billName || '')}" placeholder="${esc(s ? s.name : ED.newStu ? ED.newStu.name : '')}"></label>
-        <label class="f">Year / Grade บนบิล<input class="input" data-f="billYear" value="${esc(d.billYear || '')}" placeholder="${esc(s ? yearEn(s.year) : ED.newStu ? yearEn(ED.newStu.year) : '')}"></label></div>` : ''}
-    </div>
+    ${ED.id ? who : `<div class="sect"><div class="grid4">
+      <label class="f" style="grid-column:span 2">นักเรียน<input class="input" list="stu-dl" data-f="stuText" value="${esc(ED.stuText || '')}" placeholder="พิมพ์ชื่อ หรือเลือกจากรายชื่อ" autocomplete="off"><datalist id="stu-dl">${stuOpts}</datalist></label>
+      <label class="f">บิลของเดือน<input class="input" type="month" data-f="month" value="${esc(d.month)}"></label></div>
+      ${s ? who : ED.newStu ? newStudentHTML() : `<div class="muted small">${ED.stuAmb ? `<span class="warn-t">มีนักเรียนชื่อ ${esc(ED.stuAmb)} หลายคน เลือกจากรายชื่อ</span> · ` : ''}เลือกนักเรียนแล้วระบบจะดึงวิชาที่เรียนอยู่ พร้อมเครดิตหรือยอดค้างจากเดือนก่อนมาให้ · ชื่อที่ไม่มีในรายชื่อ (เช่น มาทดลองเรียน) พิมพ์ได้เลย</div>`}</div>`}
+    <div class="ed-tip"><b>กดแก้ในบิลได้ทุกช่อง</b> แล้วพิมพ์ทับ · <span class="z g">สีเขียว</span> คลาสของเดือนก่อน (เลือก Status ได้) · <span class="z b">สีน้ำเงิน</span> วันที่จองของเดือนนี้ จากตารางเรียนที่อัปโหลด · <span class="z p">ตัวเลขสีเทา</span> ระบบคำนวณให้ พิมพ์ทับได้ ลบออกเพื่อกลับไปใช้ค่าคำนวณ · วันที่พิมพ์แบบ <b>5 Nov (15:00-17:00)</b></div>
     <datalist id="subj-dl">${subjectChoices().map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist>
-    ${d.sections.map((sec, si) => sectionHTML(sec, si)).join('')}
-    ${s || ED.newStu ? newSubjectHTML() : ''}
-    ${s ? `<div class="toolbar">${others.length ? `<select class="input" id="add-course" style="width:auto">${others.map(c => opt(c.id, `${c.subject} · ${tName(c.teacherId)}`)).join('')}</select><button class="btn sm" data-act="sec-add">${I.plus}เพิ่มวิชานี้ในบิล</button>` : ''}<button class="btn ghost sm" data-act="student-edit" data-id="${esc(s.id)}">จัดการวิชาของนักเรียน</button></div>` : ''}
-    <div class="sect"><h3><span>ปรับยอดอื่นๆ ทั้งบิล</span><button class="btn ghost sm" data-act="extra-add">${I.plus}เพิ่ม</button></h3>
-      ${(d.extras || []).length ? `<table class="lines"><tbody>${d.extras.map((x, i) => `<tr><td><input class="input" data-x="${i}.label" value="${esc(x.label)}" aria-label="รายการ"></td><td style="width:150px"><input class="input num" type="number" data-x="${i}.amount" value="${esc(x.amount)}" aria-label="จำนวนเงิน"></td><td><button class="btn ghost sm" data-act="extra-del" data-i="${i}">ลบ</button></td></tr>`).join('')}</tbody></table>` : '<div class="muted small">เช่น ส่วนลดพิเศษ (ใส่ค่าติดลบ) หรือค่าเอกสาร</div>'}
-    </div>
-    <div class="totals"><div class="muted">ค่าเรียน ${fmt(invSub(d))} · ยอดยกมา ${invCarry(d) >= 0 ? '−' : '+'}${fmt(Math.abs(invCarry(d)))}${invExtras(d) ? ` · ปรับยอด ${fmt(invExtras(d))}` : ''}</div><div class="big">Total Amount Due ฿<span id="t-total">${fmt(total)}</span></div><div class="muted small">${esc(enWords(Math.max(0, total)))}</div></div>
-    <div class="grid2">
-      <div class="sect"><h3>Payable to</h3><select class="input" data-f="payToAccountId">${S.accounts.map(a => opt(a.id, accLabel(a), a.id === d.payToAccountId)).join('')}</select>
-        <div class="seg">${[['draft', 'ร่าง'], ['sent', 'ส่งบิลแล้ว']].map(([k, l]) => `<button class="${d.status === k ? 'on' : ''}" data-act="inv-st" data-v="${k}">${l}</button>`).join('')}</div></div>
-      <label class="f">หมายเหตุบนบิล<textarea class="input" data-f="note" rows="3">${esc(d.note || '')}</textarea></label>
-    </div>
-    <div class="sect"><h3><span>การชำระเงิน · รับแล้ว ${baht(paid)} / ${baht(total)}</span><button class="btn ghost sm" data-act="payrow-add">${I.plus}เพิ่มการชำระ</button></h3>
+    <div class="ed-wrap"><div id="ed-paper">${invoiceDoc(d, true)}</div></div>
+    <div class="sect"><h3><span>สถานะบิล</span></h3><div class="seg">${[['draft', 'ร่าง'], ['sent', 'ส่งบิลแล้ว']].map(([k, l]) => `<button class="${d.status === k ? 'on' : ''}" data-act="inv-st" data-v="${k}">${l}</button>`).join('')}</div></div>
+    <div class="sect"><h3><span>การชำระเงิน (ไม่แสดงในบิล) · รับแล้ว <span id="ed-due">${baht(paid)} / ${baht(total)}</span></span><button class="btn ghost sm" data-act="payrow-add">${I.plus}เพิ่มการชำระ</button></h3>
       ${(d.payments || []).length ? `<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่โอน</th><th>เวลา</th><th>โอนจาก</th><th>เข้าบัญชี</th><th>ยอด</th><th></th></tr></thead><tbody>${d.payments.map((p, i) => `<tr>
         <td><input class="input" type="date" data-p="${i}.date" value="${esc(p.date || '')}" aria-label="วันที่"></td><td style="width:96px"><input class="input" data-p="${i}.time" value="${esc(p.time || '')}" placeholder="14:30" aria-label="เวลา"></td>
         <td><select class="input" data-p="${i}.fromBank" aria-label="โอนจาก"><option value="">–</option>${uniq(BANKS.concat(p.fromBank ? [p.fromBank] : [])).map(b => opt(b, b, b === p.fromBank)).join('')}</select></td>
@@ -153,86 +271,6 @@ function invoiceHTML() {
     </div>
   </div>
   <div class="modal-f">${ED.id ? '<button class="btn danger" data-act="inv-del">ลบบิล</button>' : '<span></span>'}<div class="r"><button class="btn" data-act="close">ยกเลิก</button><button class="btn primary" data-act="inv-save">บันทึก</button></div></div>`;
-}
-function usageLine(sec, si) { // hours for this bill's month from the class planner, when imported
-  const u = usageOf(sec.courseId, ED.d.month); if (!u) return '';
-  const h = usageHours(u), doc = usageDoc(ED.d.month);
-  return `<div class="usage-line small"><span>ตารางเรียน${doc?.importedAt ? ` (นำเข้า ${esc(thDate(doc.importedAt.slice(0, 10)))})` : ''}: สอนแล้ว ${fmt(u.taught)} · ยกเลิกกระชั้น ${fmt(u.late)} · ยังไม่ถึงวัน ${fmt(u.pending)} · ยกเลิกล่วงหน้า ${fmt(u.cancelled)} ชม.${u.split ? ' (แบ่งสัดส่วน)' : ''}</span>
-    <b>เดือนนี้คิด ${fmt(h)} ชม. ตามตาราง</b>${ED.wasDraft && Math.abs(h - (+sec.plannedHours || 0)) > 0.01 ? `<button class="btn sm" data-act="hours-from-usage" data-i="${si}">จอง ${fmt(h)} ชม. ตามตาราง</button>` : ''}</div>`;
-}
-function sectionHTML(sec, si) {
-  const own = (Array.isArray(sec.prevClasses) && !sec._prevAuto) || sec.prevPaid !== undefined;
-  const d = ED.d, live = balanceBefore(sec.courseId, d.month), drift = !fromTimetable(d) && !own && Math.abs(live - (+sec.carry || 0)) > 0.5;
-  const prevRow = (ledgers()[sec.courseId] || []).filter(x => x.month < d.month).pop();
-  const pc = plannedClassHours(sec), cc = courseById(sec.courseId), cur = cc ? courseRate(cc) : null, q = secQual(sec);
-  const cq = cc ? courseQual(cc) : null;
-  // drafts always use the qualification price; a sent bill keeps the price it went out with unless asked to update
-  const priceHint = fromTimetable(d) ? `<span class="muted small">ราคาและเครดิตจากตารางเรียน${d.srcFile ? ' · ' + esc(d.srcFile) : ''}</span>`
-    : !cq ? '<span class="warn-t small">วิชานี้ยังไม่ได้เลือก Qualification</span>'
-    : d.status !== 'draft' && Math.abs(cur - (+sec.rate || 0)) > 0.01 ? `<span class="warn-t small">ราคาตอนออกบิล · ${esc(cq.name)} ตอนนี้ ${fmt(cur)}</span><button class="btn sm" data-act="rate-refresh" data-i="${si}">ใช้ราคาปัจจุบัน</button>` : '';
-  if (sec._new) return newSecHTML(sec, si);
-  return `<div class="sect">
-    <h3><span>${esc(secLabel(sec))}${q ? ` <span class="tag">${esc(q)}</span>` : ''}</span><span class="toolbar">${priceHint}${rateInput(sec, si)}<button class="btn ghost sm" data-act="sec-del" data-i="${si}">เอาออก</button></span></h3>
-    ${secWordsHTML(sec, si)}
-    ${prevHTML(sec, si, drift ? live : null)}
-    ${usageLine(sec, si)}
-    <div class="sub-h">เดือนนี้ (${esc(thMonthLong(d.month))}) · Planned Classes</div>
-    ${classesHTML(sec, si)}
-  </div>`;
-}
-function classesHTML(sec, si) {
-  const pc = plannedClassHours(sec);
-  return `${sec.classText && !(sec.classes || []).length ? `<div class="muted small">วันเรียนตามไฟล์: ${esc(sec.classText)}</div>` : ''}<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่</th><th>เริ่ม</th><th>เลิก</th><th style="width:80px">ชม.</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
-    ${(sec.classes || []).map((c, ci) => `<tr${c.planned ? '' : ' class="row-added"'}>
-      <td><input class="input" type="date" data-c="${si}.${ci}.date" value="${esc(c.date)}" aria-label="วันที่"></td>
-      <td style="width:112px">${timeSelect(`${si}.${ci}.start`, c.start || '', 'เวลาเริ่ม')}</td><td style="width:112px">${timeSelect(`${si}.${ci}.end`, c.end || '', 'เวลาเลิก')}</td>
-      <td><input class="input num" type="number" step="0.25" min="0" data-c="${si}.${ci}.hours" value="${esc(c.hours)}" aria-label="ชั่วโมง"></td>
-      <td style="min-width:150px">${statusSelect(`data-c="${si}.${ci}`, c)}</td>
-      <td><input class="input" data-c="${si}.${ci}.note" value="${esc(c.note || '')}" aria-label="หมายเหตุ"></td>
-      <td><button class="btn ghost sm" data-act="cls-del" data-i="${si}.${ci}">ลบ</button></td></tr>`).join('')}
-    </tbody></table></div>
-    <div class="toolbar"><button class="btn sm" data-act="cls-row" data-i="${si}">${I.plus}เพิ่มวันเรียน</button>
-      <span class="muted small">หรือเพิ่มทุก</span><select class="input" style="width:auto" id="wk-${si}" aria-label="วันในสัปดาห์">${WEEKDAYS.map((w, i) => opt(i, w, i === 3)).join('')}</select><select class="input tsel" style="width:auto" id="wks-${si}" aria-label="เวลาเริ่ม"><option value="">เริ่ม</option>${DAY_TIMES.map(t => opt(t, t)).join('')}</select><select class="input tsel" style="width:auto" id="wke-${si}" aria-label="เวลาเลิก"><option value="">เลิก</option>${DAY_TIMES.map(t => opt(t, t)).join('')}</select><button class="btn sm" data-act="cls-weekly" data-i="${si}">เพิ่มทั้งเดือน</button></div>
-    <div class="sec-foot"><label class="f" style="flex-direction:row;align-items:center;gap:8px">ชั่วโมงที่จอง (คิดเงินในบิลนี้)<input class="input num" style="width:90px" type="number" step="0.5" min="0" data-s="${si}.plannedHours" value="${esc(sec.plannedHours)}"></label>
-      ${pc && Math.abs(pc - sec.plannedHours) > 0.01 ? `<span class="warn-t small">คลาสที่ลงวันไว้รวม ${fmt(pc)} ชม.</span> <button class="btn sm" data-act="use-class-hours" data-i="${si}">ใช้ตามคลาส</button>` : ''}
-      <span class="num">ค่าเรียน ${fmt(secSub(sec))} ${(+sec.carry || 0) ? `${sec.carry > 0 ? '−' : '+'} ${fmt(Math.abs(sec.carry))}` : ''} = <b>${fmt(secSub(sec) - (+sec.carry || 0))}</b></span></div>
-`;
-}
-// everything the invoice shows for a subject can be changed here
-const rateInput = (sec, si) => `<label class="small rate-in" title="ราคาต่อชั่วโมงในบิลนี้ (แก้แล้วบิลนี้ใช้ราคาที่ใส่)">บาท/ชม. <input class="input num" type="number" min="0" step="50" data-s="${si}.rate" value="${esc(sec.rate)}" aria-label="บาทต่อชั่วโมง"></label>`;
-const statusSelect = (pre, c) => `<select class="input" ${pre}.status" aria-label="สถานะ">${Object.entries(CLASS_STATUS).map(([k, v]) => opt(k, v.en, k === c.status)).join('')}</select>${c.status === 'other' ? `<input class="input" style="margin-top:4px" ${pre}.statusText" value="${esc(c.statusText || '')}" placeholder="พิมพ์สถานะ" aria-label="สถานะ (พิมพ์เอง)">` : ''}`;
-function prevHTML(sec, si, live) { // "Actual Classes Conducted – {last month}"
-  const d = ED.d, pm = shiftMonth(d.month, -1);
-  if (!Array.isArray(sec.prevClasses)) { sec.prevClasses = prevSourceClasses(d, sec); sec._prevAuto = true; }
-  const st = lastMonthStatement(d, sec) || { credits: 0, usedHrs: 0, usedAmt: 0, payment: 0, opening: 0, rows: [] };
-  const rows = sec.prevClasses, c = Math.round(+sec.carry || 0);
-  return `<div class="prev-box"><div class="sub-h">เดือนก่อน (${esc(thMonthLong(pm))}) · Actual Classes Conducted</div>
-    ${rows.length ? `<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่</th><th>เริ่ม</th><th>เลิก</th><th style="width:80px">ชม.</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
-    ${rows.map((x, ci) => `<tr><td><input class="input" type="date" data-pc="${si}.${ci}.date" value="${esc(x.date || '')}" aria-label="วันที่"></td>
-      <td style="width:112px">${timeSelect(`${si}.${ci}.start`, x.start || '', 'เวลาเริ่ม').replace('data-c=', 'data-pc=')}</td><td style="width:112px">${timeSelect(`${si}.${ci}.end`, x.end || '', 'เวลาเลิก').replace('data-c=', 'data-pc=')}</td>
-      <td><input class="input num" type="number" step="0.25" min="0" data-pc="${si}.${ci}.hours" value="${esc(x.hours)}" aria-label="ชั่วโมง"></td>
-      <td style="min-width:150px">${statusSelect(`data-pc="${si}.${ci}`, x)}</td>
-      <td><input class="input" data-pc="${si}.${ci}.note" value="${esc(x.note || '')}" aria-label="หมายเหตุ"></td>
-      <td><button class="btn ghost sm" data-act="pcls-del" data-i="${si}.${ci}">ลบ</button></td></tr>`).join('')}</tbody></table></div>`
-    : `<div class="muted small">${st.rows.length ? `ไม่มีวันที่ บิลแสดงเป็นยอดรวม: ${esc(st.rows.map(r => `${r.desc} ${fmt(-(r.hrs || 0))} ชม.`).join(' · '))}` : 'ไม่มีคลาส'}</div>`}
-    <div class="toolbar"><button class="btn sm" data-act="pcls-row" data-i="${si}">${I.plus}เพิ่มวันเรียน</button>${sec._prevAuto ? '' : `<button class="btn ghost sm" data-act="pcls-reset" data-i="${si}">ใช้ตามตารางเรียน</button>`}</div>
-    <div class="prev-sum">
-      <label class="f">Credits Hr.<input class="input num" type="number" step="0.5" data-s="${si}.prevCredits" value="${sec.prevCredits ?? ''}" placeholder="${esc(fmt(st.credits))}"></label>
-      <label class="f">ใช้ไป · เหลือ<span class="input ro num">${fmt(st.usedHrs)} ชม. (${fmt(st.usedAmt)}) · เหลือ ${fmt(r2(st.credits - st.usedHrs))}</span></label>
-      <label class="f">${esc(enMonth(pm))} payment<input class="input num" type="number" data-s="${si}.prevPaid" value="${sec.prevPaid ?? ''}" placeholder="${esc(fmt(st.payment))}"></label>
-      <label class="f">ยอดยกมา (Balance Carry Forward)<input class="input num" type="number" data-s="${si}.carry" value="${esc(c)}"></label>
-    </div>
-    <div class="muted small">${c > 0 ? `เครดิต ${baht(c)} หักจากบิลนี้` : c < 0 ? `ค้างจ่าย ${baht(-c)} บวกเข้าบิลนี้` : 'ไม่มียอดยกมา'}${secCreditHours(sec) ? ` (${fmt(secCreditHours(sec))} ชม.)` : ''} · ช่องที่เว้นว่างใช้ค่าที่คำนวณให้${live !== null && live !== undefined ? ` · <span class="warn-t">ยอดจริงตอนนี้ ${baht(live)}</span> <button class="btn sm" data-act="carry-refresh" data-i="${si}">ใช้ยอดล่าสุด</button>` : ''}</div>
-  </div>`;
-}
-// last month's classes or payment changed: the balance they add up to becomes this bill's carried amount
-function carryFromPrev(sec) { const st = lastMonthStatement(ED.d, sec); if (st) sec.carry = st.auto; }
-function secWordsHTML(sec, si) {
-  return `<div class="grid4 sec-words">
-    <label class="f">วิชาบนบิล<input class="input" list="subj-dl" data-t="${si}.subject" value="${esc(sec.subject || '')}"></label>
-    <label class="f">ครู<select class="input" data-t="${si}.teacherId">${teachersSorted().map(t => opt(t.id, t.name, t.id === sec.teacherId)).join('')}</select></label>
-    <label class="f">ระดับ (LEVEL)<input class="input" data-t="${si}.qual" value="${esc(secQual(sec))}"></label>
-    <label class="f">บรรทัดชั่วโมงที่จอง<input class="input" data-t="${si}.planLabel" value="${esc(sec.planLabel || '')}" placeholder="Booked hours"></label></div>`;
 }
 function setNewQual(sec, qid) { const q = qualById(qid); sec._new.qualId = q ? q.id : ''; sec.rate = q ? +q.price || 0 : 0; sec.qual = q ? q.name : ''; }
 // the student field: a name from the list is that student; a name not in the list is someone new (e.g. a trial class)
@@ -249,11 +287,16 @@ function pickStudent(v) {
   } else { ED.newStu = null; ED.add = null; d.studentId = ''; d.sections = []; }
   rerenderInvoice();
 }
-function rerenderInvoice() { const m = $('#modal-root .modal'); if (!m) return; const st = m.parentElement.scrollTop; m.innerHTML = invoiceHTML(); m.parentElement.scrollTop = st; bindInvoice(); }
+function rerenderInvoice(focusKey) {
+  const m = $('#modal-root .modal'); if (!m) return; const st = m.parentElement.scrollTop; m.innerHTML = invoiceHTML(); m.parentElement.scrollTop = st; bindInvoice(); fitAll(m);
+  const n = focusKey && m.querySelector(`[data-k="${CSS.escape(focusKey)}"]`); if (n) n.focus({ preventScroll: false });
+}
 function bindInvoice() {
   const m = $('#modal-root .modal');
+  m.oninput = e => { const t = e.target; if (t.dataset.k) edField(t, 'input'); };
   m.onchange = e => {
     const t = e.target, d = ED.d;
+    if (t.dataset.k) return edField(t, 'change');
     if (t.dataset.f === 'stuText') return pickStudent(t.value);
     if (t.dataset.ns) { // the new student's board, year, qualification
       const n = ED.newStu, k = t.dataset.ns, was = n.qualId;
@@ -273,50 +316,25 @@ function bindInvoice() {
       return rerenderInvoice();
     }
     if (t.dataset.nq) { setNewQual(d.sections[+t.dataset.nq], t.value); return rerenderInvoice(); }
-    if (t.dataset.f === 'month') { if (!t.value) return; d.month = t.value; d.issueDate = `${t.value}-${pad(S.settings.issueDay || 1)}`; d.dueDate = `${t.value}-${pad(S.settings.dueDay || 3)}`; d.sections.forEach(s => { s.carry = balanceBefore(s.courseId, d.month); }); return rerenderInvoice(); }
-    if (t.dataset.f) { const k = t.dataset.f; if (['billName', 'billYear'].includes(k) && !t.value.trim()) delete d[k]; else d[k] = k === 'number' ? t.value.trim() : t.value; return; }
-    if (t.dataset.t) { // a subject's words on the invoice: subject, teacher, level, the booked-hours line
-      const [si, k] = t.dataset.t.split('.'), sec = d.sections[+si];
-      if (k === 'planLabel' && !t.value.trim()) delete sec.planLabel; else sec[k] = t.value;
+    if (t.dataset.f === 'month') { // a new bill moved to another month: its classes and balances are read again
+      if (!t.value) return; d.month = t.value; d.issueDate = `${t.value}-${pad(S.settings.issueDay || 1)}`; d.dueDate = `${t.value}-${pad(S.settings.dueDay || 3)}`;
+      d.sections.forEach(s => { s.carry = s.courseId ? balanceBefore(s.courseId, d.month) : 0; if (s._clsAuto) { s.classes = []; delete s._clsAuto; } if (s._prevAuto) { delete s.prevClasses; delete s._prevAuto; } delete s._edInit; });
       return rerenderInvoice();
     }
-    if (t.dataset.s) {
-      const [si, k] = t.dataset.s.split('.'), sec = d.sections[+si];
-      if ((k === 'prevCredits' || k === 'prevPaid') && t.value.trim() === '') delete sec[k]; // empty: worked out again
-      else sec[k] = +t.value || 0;
-      if (k === 'rate') sec.rateManual = true;
-      if (k === 'prevPaid') carryFromPrev(sec);
-      return rerenderInvoice();
-    }
-    if (t.dataset.pc) { // last month's classes, kept on this bill once changed
-      const [si, ci, k] = t.dataset.pc.split('.'), sec = d.sections[+si], c = sec.prevClasses[+ci];
-      if (k === 'start' || k === 'end') { c[k] = t.value; if (c.start && c.end) c.hours = spanHours(c.start, c.end); }
-      else if (k === 'hours') c.hours = +t.value || 0; else c[k] = t.value;
-      if (k === 'date') sec.prevClasses.sort((a, b) => `${a.date} ${a.start || ''}`.localeCompare(`${b.date} ${b.start || ''}`));
-      sec._prevAuto = false; carryFromPrev(sec); return rerenderInvoice();
-    }
-    if (t.dataset.c) {
-      const [si, ci, k] = t.dataset.c.split('.'); const sec = d.sections[+si], c = sec.classes[+ci]; sec._clsAuto = false;
-      if (k === 'range') { const r = parseRange(t.value); if (r) Object.assign(c, r); else if (!t.value.trim()) { c.start = ''; c.end = ''; } else toast('ใส่เวลาแบบ 17:00-18:00'); }
-      else if (k === 'start' || k === 'end') { c[k] = t.value; if (c.start && c.end) c.hours = spanHours(c.start, c.end); }
-      else if (k === 'hours') c.hours = +t.value || 0; else c[k] = t.value;
-      if (k === 'date' || k === 'note' || k === 'status') { if (k !== 'note') { sec.classes.sort((a, b) => a.date.localeCompare(b.date)); } }
-      syncPlanned(sec); return rerenderInvoice();
-    }
-    if (t.dataset.x) { const [i, k] = t.dataset.x.split('.'); d.extras[+i][k] = k === 'amount' ? (+t.value || 0) : t.value; return rerenderInvoice(); }
     if (t.dataset.p) { const [i, k] = t.dataset.p.split('.'); d.payments[+i][k] = k === 'amount' ? (+t.value || 0) : t.value; return rerenderInvoice(); }
   };
-  m.oninput = e => { const t = e.target; if (t.dataset.f === 'note') ED.d.note = t.value; };
+}
+// a new booked class (or a month of them) takes its hours from the hours still without a date
+function addPlanned(si, list) {
+  const sec = ED.d.sections[si];
+  editPlan(sec, keep => { list.forEach(x => sec.classes.push({ status: 'scheduled', planned: true, note: '', ...x, _fresh: true })); return keep - sum(list, x => +x.hours || 0); });
 }
 function addWeekly(si) {
-  ED.d.sections[si]._clsAuto = false;
   const d = ED.d, sec = d.sections[si], wd = +$('#wk-' + si).value, a = $('#wks-' + si).value, b = $('#wke-' + si).value;
   if (!a || !b) return toast('เลือกเวลาเริ่มและเวลาเลิก');
-  const r = { start: a, end: b, hours: spanHours(a, b) };
-  const n = monthDays(d.month); let added = 0;
-  for (let day = 1; day <= n; day++) { const iso = `${d.month}-${pad(day)}`; if (toDate(iso).getDay() === wd && !sec.classes.some(c => c.date === iso && c.start === r.start)) { sec.classes.push({ date: iso, ...r, status: 'scheduled', planned: true, note: '' }); added++; } }
-  sec.classes.sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || ''));
-  syncPlanned(sec); rerenderInvoice(); toast(`เพิ่ม ${added} คลาส`);
+  const r = { start: a, end: b, hours: spanHours(a, b) }, n = monthDays(d.month), add = [];
+  for (let day = 1; day <= n; day++) { const iso = `${d.month}-${pad(day)}`; if (toDate(iso).getDay() === wd && !(sec.classes || []).some(c => c.date === iso && c.start === r.start)) add.push({ date: iso, ...r }); }
+  addPlanned(si, add); rerenderInvoice(); toast(`เพิ่ม ${add.length} คลาส`);
 }
 async function saveInvoice() {
   const d = ED.d;
@@ -351,7 +369,7 @@ async function saveInvoice() {
     if (!d.payToAccountId) d.payToAccountId = defaultPayTo(d.sections) || S.settings.defaultAccountId || '';
     for (const x of d.sections) { // left as the timetable had them: not stored (the invoice reads the timetable)
       if (x._clsAuto) x.classes = []; if (x._prevAuto) delete x.prevClasses;
-      delete x._clsAuto; delete x._prevAuto;
+      delete x._clsAuto; delete x._prevAuto; delete x._edInit; (x.classes || []).forEach(c => { delete c._fresh; });
     }
     d.total = invTotal(d);
     await store.set('invoices', id, clean(d)); closeModal(); toast(`บันทึก ${d.number} แล้ว`);
@@ -627,7 +645,7 @@ async function saveStudent() {
       if (!prev || JSON.stringify(clean(prev)) !== JSON.stringify(data)) await store.set('courses', cid, data);
     }
     const back = ED.prevED; closeModal(); toast('บันทึกนักเรียนแล้ว');
-    if (back) { ED = back; if (ED.d.status === 'draft') ED.d.sections.forEach(x => { const q = saved[x.courseId]; if (q) { x.rate = +q.price || 0; x.qual = q.name; } }); openModal(invoiceHTML(), 'wide'); bindInvoice(); }
+    if (back) { ED = back; if (ED.d.status === 'draft') ED.d.sections.forEach(x => { const q = saved[x.courseId]; if (q) { x.rate = +q.price || 0; x.qual = q.name; } }); openModal(invoiceHTML(), 'wide'); bindInvoice(); fitAll($('#ed-paper')); }
   } catch (e) { btn.disabled = false; }
 }
 const SCHOOL_KEYS = ['schoolName', 'phone', 'lineId', 'address', 'invoicePrefix', 'receiptPrefix', 'issueDay', 'dueDay', 'defaultAccountId', 'subjects'];
@@ -704,7 +722,7 @@ document.addEventListener('click', async e => {
   if (writes.includes(act) && !S.canWrite) return toast('บัญชีนี้ดูได้อย่างเดียว');
   const d = ED && ED.d;
   switch (act) {
-    case 'close': if (ED && ED.kind === 'student' && ED.prevED) { const b = ED.prevED; closeModal(); ED = b; openModal(invoiceHTML(), 'wide'); bindInvoice(); } else closeModal(); break;
+    case 'close': if (ED && ED.kind === 'student' && ED.prevED) { const b = ED.prevED; closeModal(); ED = b; openModal(invoiceHTML(), 'wide'); bindInvoice(); fitAll($('#ed-paper')); } else closeModal(); break;
     case 'dash-month': S.ui.month = v; render(); break;
     case 'inv-status': S.ui.invStatus = v; render(); break;
     case 'cls-filter': S.ui.clsFilter = v; render(); break;
@@ -716,7 +734,7 @@ document.addEventListener('click', async e => {
     case 'inv-edit': invoiceEditor(id); break;
     case 'inv-st': d.status = v; if (v === 'draft') applyDraftPrices(d); rerenderInvoice(); break;
     case 'inv-save': saveInvoice(); break;
-    case 'inv-del': { const iid = ED.id, back = ED; deleteBills([iid], () => { ED = back; openModal(invoiceHTML(), 'wide'); bindInvoice(); }); break; }
+    case 'inv-del': { const iid = ED.id, back = ED; deleteBills([iid], () => { ED = back; openModal(invoiceHTML(), 'wide'); bindInvoice(); fitAll($('#ed-paper')); }); break; }
     case 'sec-add': { const c = courseById($('#add-course').value); if (c) { d.sections.push(newSection(c, d.month)); rerenderInvoice(); } break; }
     case 'sec-new': {
       const a = ED.add || {}; if (!a.subject) { toast('เลือกวิชาก่อน'); break; } if (!a.teacherId) { toast('เลือกครูก่อน'); break; }
@@ -732,14 +750,16 @@ document.addEventListener('click', async e => {
     }
     case 'sec-del': d.sections.splice(+el.dataset.i, 1); rerenderInvoice(); break;
     case 'carry-refresh': { const sec = d.sections[+el.dataset.i]; sec.carry = balanceBefore(sec.courseId, d.month); rerenderInvoice(); break; }
-    case 'use-class-hours': { const sec = d.sections[+el.dataset.i]; sec.plannedHours = r2(plannedClassHours(sec)); rerenderInvoice(); break; }
-    case 'cls-row': { const sec = d.sections[+el.dataset.i]; sec._clsAuto = false; const last = sec.classes[sec.classes.length - 1]; sec.classes.push({ date: last ? last.date : `${d.month}-01`, start: last?.start || '', end: last?.end || '', hours: last?.hours || 1, status: 'scheduled', planned: true, note: '' }); syncPlanned(sec); rerenderInvoice(); break; }
-    case 'pcls-row': { const sec = d.sections[+el.dataset.i], last = sec.prevClasses[sec.prevClasses.length - 1]; sec.prevClasses.push({ date: last ? last.date : `${shiftMonth(d.month, -1)}-01`, start: last?.start || '', end: last?.end || '', hours: last?.hours || 1, status: 'completed', note: '' }); sec._prevAuto = false; carryFromPrev(sec); rerenderInvoice(); break; }
+    case 'use-class-hours': { const sec = d.sections[+el.dataset.i]; sec.plannedHours = bookedRowHours(sec); rerenderInvoice(); break; }
+    case 'rest-del': { const sec = d.sections[+el.dataset.i]; sec.plannedHours = bookedRowHours(sec); rerenderInvoice(); break; }
+    case 'rest-add': { const sec = d.sections[+el.dataset.i]; sec.plannedHours = r2(bookedRowHours(sec) + 1); rerenderInvoice(`s.${el.dataset.i}.rest`); break; }
+    case 'cls-row': { const si = +el.dataset.i, sec = d.sections[si], last = (sec.classes || []).slice().sort(byTime).pop(); addPlanned(si, [{ date: '', start: '', end: '', hours: last?.hours || 1 }]); rerenderInvoice(`c.${si}.${sec.classes.length - 1}.desc`); break; }
+    case 'pcls-row': { const si = +el.dataset.i, sec = d.sections[si]; sec.prevClasses ||= []; const last = sec.prevClasses.slice().sort(byTime).pop(); sec.prevClasses.push({ date: '', start: '', end: '', hours: last?.hours || 1, status: 'completed', note: '' }); sec._prevAuto = false; carryFromPrev(sec); rerenderInvoice(`pc.${si}.${sec.prevClasses.length - 1}.desc`); break; }
     case 'pcls-del': { const [si, ci] = el.dataset.i.split('.'); const sec = d.sections[+si]; sec.prevClasses.splice(+ci, 1); sec._prevAuto = false; carryFromPrev(sec); rerenderInvoice(); break; }
-    case 'pcls-reset': { const sec = d.sections[+el.dataset.i]; delete sec.prevClasses; delete sec._prevAuto; carryFromPrev(sec); rerenderInvoice(); break; }
-    case 'cls-del': { const [si, ci] = el.dataset.i.split('.'); d.sections[+si]._clsAuto = false; d.sections[+si].classes.splice(+ci, 1); syncPlanned(d.sections[+si]); rerenderInvoice(); break; }
+    case 'pcls-reset': { const sec = d.sections[+el.dataset.i]; sec.prevClasses = prevSourceClasses(d, sec); sec._prevAuto = true; carryFromPrev(sec); rerenderInvoice(); break; }
+    case 'cls-del': { const [si, ci] = el.dataset.i.split('.'), sec = d.sections[+si]; editPlan(sec, () => { sec.classes.splice(+ci, 1); }); rerenderInvoice(); break; }
     case 'cls-weekly': addWeekly(+el.dataset.i); break;
-    case 'extra-add': (d.extras ||= []).push({ label: 'ส่วนลด', amount: 0 }); rerenderInvoice(); break;
+    case 'extra-add': (d.extras ||= []).push({ label: '', amount: 0 }); rerenderInvoice(`x.${d.extras.length - 1}.label`); break;
     case 'extra-del': d.extras.splice(+el.dataset.i, 1); rerenderInvoice(); break;
     case 'payrow-add': (d.payments ||= []).push({ date: todayISO(), time: '', fromBank: '', toAccountId: d.payToAccountId, amount: Math.max(0, r2(invTotal(d) - invPaid(d))), note: '' }); rerenderInvoice(); break;
     case 'payrow-del': d.payments.splice(+el.dataset.i, 1); rerenderInvoice(); break;

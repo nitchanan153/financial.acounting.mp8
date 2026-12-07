@@ -96,6 +96,7 @@ const CLASS_STATUS = {
   moved: { th: 'Moved', en: 'Moved', charge: false },
   cancelled: { th: 'Canceled', en: 'Canceled', charge: false },
   late_cancel: { th: 'Late Canceled', en: 'Late Canceled', charge: true },
+  tutor_cancel: { th: 'Canceled by Tutor', en: 'Canceled by Tutor', charge: false },
   other: { th: 'Other', en: 'Other', charge: true },
   scheduled: { th: 'Scheduled', en: 'Scheduled', charge: true },
 };
@@ -278,7 +279,15 @@ const secLabel = sec => `${sec.subject} · ${tName(sec.teacherId)}`;
 
 // --- section money ---
 const plannedClassHours = sec => sum((sec.classes || []).filter(c => c.planned), c => c.hours);
-const secSub = sec => r2((+sec.plannedHours || 0) * (+sec.rate || 0));
+const hasV = v => v !== undefined && v !== null && v !== '';
+const charges = c => (CLASS_STATUS[c.status] || CLASS_STATUS.completed).charge;
+// the booked hours that carry a date on the bill (its Planned Classes rows)
+const bookedRowHours = sec => r2(sum((sec.classes || []).filter(charges), c => +c.hours || 0));
+// booked hours × price, with any row whose unit price or total price was typed on the bill
+const secSub = sec => r2((+sec.plannedHours || 0) * (+sec.rate || 0) + sum((sec.classes || []).filter(c => hasV(c.rate) || hasV(c.amt)), c => {
+  const on = charges(c), r = hasV(c.rate) ? +c.rate : +sec.rate || 0, base = on ? (+c.hours || 0) * (+sec.rate || 0) : 0;
+  return (hasV(c.amt) ? Math.abs(+c.amt) : on ? (+c.hours || 0) * r : 0) - base;
+}));
 const chargedHours = sec => {
   const cl = sec.classes || [];
   return sum(cl.filter(c => CLASS_STATUS[c.status]?.charge), c => c.hours) + Math.max(0, (+sec.plannedHours || 0) - plannedClassHours(sec));

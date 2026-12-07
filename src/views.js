@@ -309,7 +309,7 @@ function viewClasses() {
     if (tf !== 'all' && sec.teacherId !== tf) return;
     (sec.classes || []).forEach((c, ci) => rows.push({ inv, sec, si, c, ci }));
   });
-  const shown = rows.filter(r => f === 'all' || (f === 'todo' ? r.c.status === 'scheduled' && r.c.date < t : f === 'cancel' ? ['cancelled', 'late_cancel'].includes(r.c.status) : true))
+  const shown = rows.filter(r => f === 'all' || (f === 'todo' ? r.c.status === 'scheduled' && r.c.date < t : f === 'cancel' ? ['cancelled', 'late_cancel', 'tutor_cancel'].includes(r.c.status) : true))
     .sort((a, b) => a.c.date.localeCompare(b.c.date) || (a.c.start || '').localeCompare(b.c.start || ''));
   const secs = S.invoices.filter(i => i.month === sel && i.status !== 'draft').flatMap(inv => (inv.sections || []).map(sec => ({ inv, sec }))).filter(x => tf === 'all' || x.sec.teacherId === tf);
   const nodates = secs.filter(x => !(x.sec.classes || []).length);
