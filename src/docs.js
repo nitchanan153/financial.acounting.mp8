@@ -43,13 +43,17 @@ const hrWord = h => { const a = Math.abs(r2(+h || 0)); return `${hr1(h)} ${a > 0
 const nowKey = () => { const d = new Date(); return `${isoOf(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 // a class whose time is over counts as completed unless the timetable file recorded a cancellation
 const classOver = x => !!x.date && `${x.date}T${x.end || x.start || '23:59'}` <= nowKey();
-function classLabel(x) {
-  if (x.status === 'late_cancel') return 'Cancelled (charged)';
-  if (x.status === 'cancelled') return /tutor/i.test(x.note || '') ? 'Cancelled by tutor' : 'Cancelled (credit kept)';
-  if (!classOver(x)) return 'Scheduled';
-  return x.status === 'added' ? 'Completed (extra class)' : 'Completed';
+function classLabel(x) { // HTML-safe
+  switch (x.status) {
+    case 'late_cancel': return 'Late Canceled';
+    case 'cancelled': return /tutor/i.test(x.note || '') ? 'Canceled by tutor' : 'Canceled';
+    case 'moved': return 'Moved';
+    case 'added': return 'Added';
+    case 'other': return esc(x.statusText || 'Other');
+  }
+  return x.status === 'completed' || classOver(x) ? 'Completed' : 'Scheduled';
 }
-const attended = x => !['late_cancel', 'cancelled'].includes(x.status) && classOver(x);
+const attended = x => !['late_cancel', 'cancelled', 'moved'].includes(x.status) && classOver(x);
 const chargedClass = x => (CLASS_STATUS[x.status] || CLASS_STATUS.completed).charge;
 const byTime = (a, b) => `${a.date} ${a.start || ''}`.localeCompare(`${b.date} ${b.start || ''}`);
 const hn = h => (h < -0.0001 ? '-' : '') + en(Math.abs(r2(+h || 0))); // 4.5 · -2 · -0.5
@@ -71,16 +75,26 @@ function lastMonthStatement(inv, sec) {
       .forEach(([d, st, h]) => { if (+h > 0.0001) rows.push({ desc: d, status: st, hrs: -h, rate, amt: -h * rate }); });
     if (+u.cancelled > 0.0001) rows.push({ desc: `Cancelled with notice (${hrWord(u.cancelled)})`, status: 'Cancelled (credit kept)', hrs: null, rate, amt: null, free: true });
   };
-  if (fromTimetable(inv)) { // the bill's file gives the hours left; last month's classes come from that month's timetable
-    const { pmKey, ur, list } = lastMonthClasses(inv, sec), c = Math.round(+sec.carry || 0), rate = +sec.rate || 0;
-    if (!ur && c <= 0) return null;
-    if (ur) { if (list.length) list.forEach(x => addClass(x, rate)); else addTotals(ur, rate); }
+  const own = Array.isArray(sec.prevClasses) && !sec._prevAuto ? sec.prevClasses : null; // changed on this bill
+  const c = Math.round(+sec.carry || 0), pmKey = shiftMonth(inv.month, -1);
+  // auto: the balance the rows add up to (opening + payment − used); the bill editor carries it into this bill when
+  // last month's classes or payment are changed there
+  const done = (month, rate, credits, opening, dated, basePay) => {
+    const pay0 = basePay(Math.round(-sum(rows, r => r.amt || 0)));
+    if (own) { rows.length = 0; [...own].sort(byTime).forEach(x => addClass(x, rate)); dated = own.length > 0; }
     const usedHrs = r2(-sum(rows, r => r.hrs || 0)), usedAmt = Math.round(-sum(rows, r => r.amt || 0));
+    const cr = sec.prevCredits !== undefined ? +sec.prevCredits : credits(usedHrs), payment = sec.prevPaid !== undefined ? Math.round(+sec.prevPaid) : pay0;
+    return { month, rate, credits: r2(cr), rows, usedHrs, usedAmt, opening, payment, balance: c, auto: opening + payment - usedAmt, dated };
+  };
+  if (fromTimetable(inv) || !sec.courseId) { // the bill's file gives the hours left; last month's classes come from that month's timetable
+    const { ur, list } = sec.courseId ? lastMonthClasses(inv, sec) : { ur: null, list: [] }, rate = +sec.rate || 0;
+    if (!ur && c <= 0 && !own && sec.prevCredits === undefined) return null;
+    if (ur) { if (list.length) list.forEach(x => addClass(x, rate)); else addTotals(ur, rate); }
     const left = secCreditHours(sec) || (c > 0 && rate ? r2(c / rate) : 0);
-    return { month: pmKey, rate, credits: r2(usedHrs + left), rows, usedHrs, usedAmt, opening: 0, payment: c + usedAmt, balance: c, dated: list.length > 0 };
+    return done(pmKey, rate, used => used + left, 0, list.length > 0, used => Math.round(sec.creditHours !== undefined ? +sec.creditHours * rate : c) + used);
   }
   const prev = (ledgers()[sec.courseId] || []).filter(x => x.month < inv.month).pop();
-  if (!prev) return null;
+  if (!prev) return own || c || sec.prevCredits !== undefined ? done(pmKey, +sec.rate || 0, used => used, 0, false, used => c + used) : null;
   const course = courseById(sec.courseId) || {};
   const rate = prev.rate || realRate(course, +(prev.items.find(x => +x.sec.rate > 0)?.sec.rate) || courseRate(course));
   if (prev.usage) { if (prev.usage.list?.length) [...prev.usage.list].sort(byTime).forEach(x => addClass(x, rate)); else addTotals(prev.usage, rate); }
@@ -90,8 +104,8 @@ function lastMonthStatement(inv, sec) {
     const rest = Math.max(0, (+ps.plannedHours || 0) - plannedClassHours(ps));
     if (rest > 0.001) rows.push({ desc: (ps.classes || []).length ? 'Other booked classes' : 'Booked classes (dates not recorded)', status: 'Completed', hrs: -rest, rate: r, amt: -rest * r });
   }
-  return { dated: rows.some(r => r.dated), month: prev.month, rate, credits: r2(sum(prev.items, x => +x.sec.plannedHours || 0)), rows, usedHrs: r2(prev.chargedHrs), usedAmt: Math.round(prev.charged),
-    opening: Math.round((+prev.opening || 0) + (+prev.adj || 0)), payment: Math.round(prev.paid), balance: Math.round(prev.closing) };
+  const booked = r2(sum(prev.items, x => +x.sec.plannedHours || 0));
+  return done(prev.month, rate, () => booked, Math.round((+prev.opening || 0) + (+prev.adj || 0)), rows.some(r => r.dated), () => Math.round(prev.paid));
 }
 const ACT_COLS = '<colgroup><col><col style="width:21%"><col style="width:9%"><col style="width:15%"><col style="width:16%"></colgroup>';
 const PLAN_COLS = '<colgroup><col><col style="width:9%"><col style="width:15%"><col style="width:16%"></colgroup>';
@@ -109,9 +123,11 @@ function actualHTML(inv, sec) {
 `;
 }
 function planHTML(inv, sec) {
-  const planned = (sec.classes || []).filter(c => c.planned).sort(byTime);
-  const rest = r2((+sec.plannedHours || 0) - plannedClassHours(sec));
-  const rows = planned.map(c => `<tr><td>${classDesc(c)}</td><td class="n">${hn(c.hours)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(c.hours * sec.rate)}</td></tr>`);
+  const mine = (sec.classes || []).filter(c => c.planned), fromFile = !mine.length && sec.courseId ? (usageOf(sec.courseId, inv.month)?.list || []) : [];
+  const planned = [...(mine.length ? mine : fromFile)].sort(byTime);
+  const rest = r2((+sec.plannedHours || 0) - sum(planned, c => +c.hours || 0));
+  const odd = c => ['cancelled', 'late_cancel', 'moved', 'other'].includes(c.status) ? ` · ${classLabel(c)}` : '';
+  const rows = planned.map(c => `<tr><td>${classDesc(c)}${odd(c)}</td><td class="n">${hn(c.hours)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(c.hours * sec.rate)}</td></tr>`);
   if (rest > 0.001) rows.push(`<tr><td>${planned.length ? 'Other booked hours' : 'Booked hours'} (schedule to be confirmed)</td><td class="n">${hn(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(rest * sec.rate)}</td></tr>`);
   if (rest < -0.001) rows.push(`<tr><td>Adjustment to booked hours</td><td class="n">${hn(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(rest * sec.rate)}</td></tr>`);
   return `<div class="d-cap plan">Planned Classes – ${esc(enMonth(inv.month))}</div>

@@ -89,12 +89,15 @@ const S = {
 };
 const BANKS = ['KBANK', 'SCB', 'BBL', 'KTB', 'TTB', 'KRUNGSRI', 'UOB', 'GSB', 'CIMB', 'LH', 'PromptPay', 'Cash', 'Other'];
 const BANK_LABEL = { KBANK: 'K-Bank', SCB: 'SCB', BBL: 'Bangkok Bank', KTB: 'Krungthai', TTB: 'TTB', KRUNGSRI: 'Krungsri', UOB: 'UOB', GSB: 'GSB' };
+// a class's status, in the order the lists offer them; "other" carries its own words (statusText) and the hours typed
 const CLASS_STATUS = {
-  scheduled: { th: 'นัดไว้', en: 'Scheduled', charge: true },
-  completed: { th: 'เรียนแล้ว', en: 'Completed', charge: true },
-  added: { th: 'คลาสเพิ่ม', en: 'Added', charge: true },
-  cancelled: { th: 'ยกเลิก (คืนเครดิต)', en: 'Cancelled', charge: false },
-  late_cancel: { th: 'ยกเลิกกระชั้น (คิดเงิน)', en: 'Late cancellation', charge: true },
+  completed: { th: 'Completed', en: 'Completed', charge: true },
+  added: { th: 'Added', en: 'Added', charge: true },
+  moved: { th: 'Moved', en: 'Moved', charge: false },
+  cancelled: { th: 'Canceled', en: 'Canceled', charge: false },
+  late_cancel: { th: 'Late Canceled', en: 'Late Canceled', charge: true },
+  other: { th: 'Other', en: 'Other', charge: true },
+  scheduled: { th: 'Scheduled', en: 'Scheduled', charge: true },
 };
 
 /* ================= data layer ================= */
@@ -236,8 +239,8 @@ function syncDraftRates() {
     if (inv.status !== 'draft' || fromTimetable(inv)) continue;
     let ch = false;
     for (const sec of inv.sections || []) {
-      const c = courseById(sec.courseId), q = c && courseQual(c); if (!q) continue;
-      if (Math.abs((+sec.rate || 0) - (+q.price || 0)) > 0.001 || (sec.qual !== undefined && sec.qual !== q.name)) { sec.rate = +q.price || 0; sec.qual = q.name; ch = true; }
+      const c = courseById(sec.courseId), q = c && courseQual(c), price = c ? courseRate(c) : 0; if (!q || !price || sec.rateManual) continue; // a price typed on the bill stays
+      if (Math.abs((+sec.rate || 0) - price) > 0.001 || (sec.qual !== undefined && sec.qual !== q.name)) { sec.rate = price; sec.qual = q.name; ch = true; }
       else if (sec.qual === undefined) sec.qual = q.name; // older drafts: the name is filled in, saved with the next change
     }
     if (ch) { if (inv.total !== undefined) inv.total = invTotal(inv); DIRTY_DRAFTS.add(inv.id); }
