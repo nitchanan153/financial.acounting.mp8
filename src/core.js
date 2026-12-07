@@ -85,7 +85,7 @@ const S = {
   settings: { ...DEFAULT_SETTINGS }, importIssues: null, plannerMap: null, pricingHistory: [],
   teachers: [], accounts: [], students: [], courses: [], invoices: [], usage: [],
   mode: 'connecting', loaded: new Set(), canWrite: true,
-  ui: { month: null, invStatus: 'all', invQ: '', clsTeacher: 'all', clsFilter: 'todo', payMonth: null, masterTab: 'school', stuQ: '' },
+  ui: { month: null, invStatus: 'all', invQ: '', invLevel: 'all', clsTeacher: 'all', clsFilter: 'todo', payMonth: null, masterTab: 'school', stuQ: '' },
 };
 const BANKS = ['KBANK', 'SCB', 'BBL', 'KTB', 'TTB', 'KRUNGSRI', 'UOB', 'GSB', 'CIMB', 'LH', 'PromptPay', 'Cash', 'Other'];
 const BANK_LABEL = { KBANK: 'K-Bank', SCB: 'SCB', BBL: 'Bangkok Bank', KTB: 'Krungthai', TTB: 'TTB', KRUNGSRI: 'Krungsri', UOB: 'UOB', GSB: 'GSB' };
@@ -199,6 +199,15 @@ const allQuals = (p = pricing()) => Object.keys(BOARDS).flatMap(b => (p[b] || []
 const qualById = (id, p) => (id ? allQuals(p).find(q => q.id === id) : null) || null;
 const boardOfYear = y => /^G\d/i.test(String(y)) ? 'US' : /^uni/i.test(String(y)) ? 'UNI' : 'UK';
 const stuBoard = s => s && BOARDS[s.board] ? s.board : boardOfYear(s?.year || '');
+// a student's level for the bills page, in its order: University, then UK Year 13 → Year 1, then US Grade 12 → Grade 1
+function stuLevel(s) {
+  if (!s) return { k: '?', rank: 999, label: 'ไม่ระบุชั้น', board: '' };
+  const b = stuBoard(s), n = yearNum(s.year);
+  if (b === 'UNI') return { k: 'UNI', rank: 0, label: 'University', short: 'University', board: 'UNI' };
+  if (n === 99) return { k: `${b}:?`, rank: b === 'US' ? 299 : 199, label: `${b} · ไม่ระบุชั้น`, short: 'ไม่ระบุชั้น', board: b };
+  return b === 'US' ? { k: `US:${n}`, rank: 200 + (50 - n), label: `US · Grade ${n}`, short: `Grade ${n}`, board: 'US' }
+    : { k: `UK:${n}`, rank: 100 + (50 - n), label: `UK · Year ${n}`, short: `Year ${n}`, board: 'UK' };
+}
 function inferQualId(s, p = pricing()) {
   if (!s) return '';
   const qs = p[stuBoard(s)] || [];

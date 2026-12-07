@@ -190,18 +190,36 @@ function invInStep(i, step) {
     default: return st === step;
   }
 }
+// the level dropdown: 'all', a board ('UK', 'US', 'UNI') or one level ('UK:13', 'US:12')
+const invLevel = i => stuLevel(studentById(i.studentId));
+const levelOk = (i, f = S.ui.invLevel || 'all') => { if (f === 'all') return true; const l = invLevel(i); return l.k === f || l.board === f; };
 function invFiltered(month) {
   const u = S.ui, q = u.invQ.trim().toLowerCase();
   return S.invoices.filter(i => i.month === month).filter(i => {
+    if (!levelOk(i)) return false;
     if (!invInStep(i, u.invStatus)) return false;
     if (q) { const s = studentById(i.studentId); if (!`${s?.name} ${s?.family} ${i.number} ${i.receiptNo || ''} ${s?.parentName}`.toLowerCase().includes(q)) return false; }
     return true;
-  }).sort((a, b) => String(a.number).localeCompare(String(b.number)));
+  }).map(i => ({ i, l: invLevel(i), n: stuLabel(studentById(i.studentId)).toLowerCase() }))
+    .sort((a, b) => a.l.rank - b.l.rank || a.n.localeCompare(b.n) || String(a.i.number).localeCompare(String(b.i.number))).map(x => x.i);
+}
+// the level dropdown: the levels that have bills this month, in the page's order, with how many
+function levelPick(all) {
+  const f = S.ui.invLevel || 'all', ls = new Map();
+  for (const i of all) { const l = invLevel(i), x = ls.get(l.k) || { ...l, n: 0 }; x.n++; ls.set(l.k, x); }
+  const lv = [...ls.values()].sort((a, b) => a.rank - b.rank), o = (v, t, n) => opt(v, `${t} (${n})`, v === f);
+  const groups = ['UNI', 'UK', 'US', ''].map(b => {
+    const xs = lv.filter(l => l.board === b); if (!xs.length) return '';
+    if (b === 'UNI' || !b) return xs.map(l => o(l.k, l.label, l.n)).join('');
+    return `<optgroup label="${b}">${o(b, `${b} ทุกชั้น`, sum(xs, l => l.n))}${xs.map(l => o(l.k, `${b} · ${l.short}`, l.n)).join('')}</optgroup>`;
+  }).join('');
+  const lost = f !== 'all' && !lv.some(l => l.k === f || l.board === f) ? opt(f, `${f.replace('UK:', 'UK · Year ').replace('US:', 'US · Grade ').replace('UNI', 'University')} (0)`, true) : '';
+  return `<label class="lvl-pick">ระดับชั้น<select class="input" id="inv-level" aria-label="ระดับชั้น">${o('all', 'ทุกระดับชั้น', all.length)}${groups}${lost}</select></label>`;
 }
 function viewInvoices() {
   const sel = pickMonth('month');
   const all = S.invoices.filter(i => i.month === sel);
-  const cnt = st => all.filter(i => invInStep(i, st)).length;
+  const cnt = st => all.filter(i => levelOk(i) && invInStep(i, st)).length; // within the level picked
   const chip = (v, l) => `<button class="chip ${S.ui.invStatus === v ? 'on' : ''}" data-act="inv-status" data-v="${v}">${l}<b>${cnt(v)}</b></button>`;
   const missing = S.courses.filter(c => c.active !== false && !all.some(i => (i.sections || []).some(s => s.courseId === c.id)));
   const stale = staleDrafts(sel);
@@ -213,16 +231,19 @@ function viewInvoices() {
   ${monthChips('dash-month', sel, uniq(invMonths().concat([nextBillingMonth()])).sort())}
   <div class="card card-b" style="display:flex;flex-direction:column;gap:10px">
     <div class="chips">${chip('all', 'ทั้งหมด')}${chip('unreviewed', 'ยังไม่ตรวจ')}${chip('ready', 'พร้อมส่ง')}${chip('draft', 'ยังไม่ส่งบิล')}${chip('open', 'รอรับเงิน')}${chip('overdue', 'เกินกำหนด')}${chip('noreceipt', 'ยังไม่ส่งใบเสร็จ')}${chip('paid', 'รับเงินแล้ว')}</div>
-    <label class="search">${I.search}<input class="input" id="inv-q" type="search" placeholder="ค้นหาชื่อ / เลขที่บิล" value="${esc(S.ui.invQ)}" aria-label="ค้นหา"></label>
+    <div class="toolbar"><label class="search">${I.search}<input class="input" id="inv-q" type="search" placeholder="ค้นหาชื่อ / เลขที่บิล" value="${esc(S.ui.invQ)}" aria-label="ค้นหา"></label>${levelPick(all)}</div>
   </div>
   ${stale.length ? `<div class="banner toolbar" style="justify-content:space-between"><span>ยอดยกมาในบิลร่าง <b>${stale.length}</b> ใบ ไม่ตรงกับยอดล่าสุด (ชั่วโมงหรือการชำระของเดือนก่อนเปลี่ยนไป เช่น หลังนำเข้าตารางเรียน)</span><button class="btn primary sm" data-act="carry-refresh-all" data-v="${sel}">อัปเดตยอดยกมาทั้งหมด</button></div>` : ''}
   <div class="card"><div id="inv-bulk">${invBulkHTML(sel)}</div><div class="tbl-wrap" id="inv-table">${invTable(sel)}</div></div>`;
 }
 function invTable(month) {
   const list = invFiltered(month);
+  if (!list.length && S.invoices.some(i => i.month === month)) return '<div class="empty">ไม่มีบิลที่ตรงกับตัวกรอง (ระดับชั้น / ขั้นตอน / คำค้น)</div>';
   if (!list.length) return `<div class="empty">ยังไม่มีบิลเดือน${esc(thMonthLong(month))} กด “สร้างบิลทั้งเดือน” เพื่อสร้างร่างให้ทุกวิชาที่เรียนอยู่</div>`;
   return `<table class="t"><thead><tr><th class="sel"><input type="checkbox" id="inv-sel-all" aria-label="เลือกทั้งหมด" title="เลือกทั้งหมด"></th><th>เลขที่</th><th>นักเรียน</th><th>วิชา · ชม.</th><th class="n">ค่าเรียน</th><th class="n">ยอดยกมา</th><th class="n">ยอดชำระ</th><th class="n">รับแล้ว</th><th>สถานะ</th><th class="tick rv">ตรวจบิล<div class="rv-h">${reviewers().map(r => `<span>${esc(r.name)}</span>`).join('')}</div></th><th class="tick">พร้อมส่ง<div class="rv-h"><span>Admin</span></div></th><th class="tick">ส่งบิล</th><th class="tick">รับเงิน</th><th class="tick">ส่งใบเสร็จ</th><th></th></tr></thead><tbody>
-  ${list.map(i => { const s = studentById(i.studentId), st = payState(i), L = invLines(i); return `<tr class="${INV_SEL.has(i.id) ? 'picked' : ''}">
+  ${list.map((i, n) => { const s = studentById(i.studentId), st = payState(i), L = invLines(i), lv = invLevel(i);
+    const grp = n && invLevel(list[n - 1]).k === lv.k ? '' : levelRow(lv, list.filter(x => invLevel(x).k === lv.k));
+    return `${grp}<tr class="${INV_SEL.has(i.id) ? 'picked' : ''}">
     <td class="sel"><input type="checkbox" class="inv-sel" data-id="${esc(i.id)}" ${INV_SEL.has(i.id) ? 'checked' : ''} aria-label="เลือก ${esc(i.number)}"></td>
     <td class="inv-no"><button class="linkbtn doc-link" data-act="doc-invoice" data-id="${esc(i.id)}" title="เปิดใบแจ้งหนี้ ตรวจ / ดาวน์โหลด / พิมพ์"><b>${esc(i.number)}</b></button>${i.receiptNo && (i.payments || []).length ? `<div><button class="linkbtn doc-link small" data-act="doc-receipt" data-id="${esc(i.id)}" title="เปิดใบเสร็จรับเงิน">${esc(i.receiptNo)}</button></div>` : i.receiptNo ? `<div class="muted small">${esc(i.receiptNo)}</div>` : ''}</td>
     <td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span>${slipLinks(i, st)}</td>
@@ -247,6 +268,12 @@ function invLines(i) {
   const exLine = { subj: '<span class="muted small">ปรับยอด</span>', sub: '', carry: carryTxt(-ex), due: signed(ex) };
   const total = { subj: `<span class="muted small">รวม ${fmt(invHours(i))} ชม.</span>`, sub: fmt(invSub(i)), carry: carryTxt(invCarry(i) - ex), due: `<b>${fmt(invTotal(i))}</b>` };
   return col => `<div class="sl-box">${secs.map(s => `<div class="sl">${cell[col](s)}</div>`).join('')}${ex ? `<div class="sl">${exLine[col]}</div>` : ''}${many || ex || !secs.length ? `<div class="sl tot">${total[col]}</div>` : ''}</div>`;
+}
+// a level's heading row in the bills table; its box selects that level's bills
+function levelRow(l, bills) {
+  const n = bills.filter(i => INV_SEL.has(i.id)).length;
+  return `<tr class="grp"><td class="sel"><input type="checkbox" class="inv-grp" data-lv="${esc(l.k)}" ${n && n === bills.length ? 'checked' : ''} aria-label="เลือกบิล ${esc(l.label)} ทั้งหมด" title="เลือกบิล ${esc(l.label)} ทั้งหมด"></td>
+    <td colspan="14"><b>${esc(l.label)}</b><span class="muted small"> · ${bills.length} บิล · ยอดชำระ ${fmt(sum(bills, invTotal))}</span></td></tr>`;
 }
 // ตรวจบิล (one box per reviewer) · พร้อมส่ง (admin) · ส่งบิล · รับเงิน · ส่งใบเสร็จ: who ticked and when is kept on the bill
 const tickWhen = x => x && x.at ? thDate(String(x.at).slice(0, 10)) : '';
@@ -288,7 +315,12 @@ function afterInvoices() {
     if (route() !== 'invoices') return;
     const t = e.target;
     if (t.matches('[data-tick]')) return void setTick(t.dataset.id, t.dataset.tick, t.checked);
+    if (t.matches('#inv-level')) { S.ui.invLevel = t.value; return render(); }
     if (t.matches('.inv-sel')) { t.checked ? INV_SEL.add(t.dataset.id) : INV_SEL.delete(t.dataset.id); t.closest('tr').classList.toggle('picked', t.checked); }
+    else if (t.matches('.inv-grp')) { // one level's bills
+      for (const i of invFiltered(S.ui.month)) if (invLevel(i).k === t.dataset.lv) t.checked ? INV_SEL.add(i.id) : INV_SEL.delete(i.id);
+      $$('.inv-sel').forEach(c => { c.checked = INV_SEL.has(c.dataset.id); c.closest('tr').classList.toggle('picked', c.checked); });
+    }
     else if (t.matches('#inv-sel-all, #inv-sel-all2')) {
       for (const i of invFiltered(S.ui.month)) t.checked ? INV_SEL.add(i.id) : INV_SEL.delete(i.id);
       $$('.inv-sel').forEach(c => { c.checked = INV_SEL.has(c.dataset.id); c.closest('tr').classList.toggle('picked', c.checked); });
@@ -316,6 +348,7 @@ function updateInvBulk() {
   const all = $('#inv-sel-all'); if (!all) return;
   const ids = invFiltered(m).map(i => i.id), n = ids.filter(id => INV_SEL.has(id)).length;
   all.checked = ids.length > 0 && n === ids.length; all.indeterminate = n > 0 && n < ids.length;
+  $$('.inv-grp').forEach(g => { const xs = invFiltered(m).filter(i => invLevel(i).k === g.dataset.lv), k = xs.filter(i => INV_SEL.has(i.id)).length; g.checked = xs.length > 0 && k === xs.length; g.indeterminate = k > 0 && k < xs.length; });
 }
 
 /* ================= classes & credits ================= */

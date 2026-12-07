@@ -509,3 +509,9 @@ select.tsel{min-width:100px}
 .t .sl .tag{margin:0}
 .t .sl small{font-size:11px}
 .t .sl.tot{border-top:1px solid var(--line);margin-top:2px;padding-top:2px}
+/* bills page: a heading row per level (University, UK Year 13 → 1, US Grade 12 → 1) and the level dropdown */
+.t tr.grp td{background:var(--surface-2);padding-top:6px;padding-bottom:6px;border-top:1px solid var(--line)}
+.t tr.grp:hover td{background:var(--surface-2)}
+.t tr.grp b{font-size:13.5px}
+.lvl-pick{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2);white-space:nowrap}
+.lvl-pick select{width:auto;min-width:190px}
