@@ -502,3 +502,10 @@ select.tsel{min-width:100px}
 .dt-pop{position:fixed;z-index:80;width:260px;background:var(--surface,#fff);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(15,30,45,.18);padding:12px;display:flex;flex-direction:column;gap:8px}
 .dt-pop .dt-t{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .dt-pop .dt-f{display:flex;justify-content:flex-end;gap:6px}
+/* bills table: one line per subject in the money columns, lined up across the row */
+.t .sl-box{display:flex;flex-direction:column}
+.t .sl{min-height:28px;display:flex;align-items:center;justify-content:inherit;gap:6px;white-space:nowrap}
+.t td.n .sl{justify-content:flex-end}
+.t .sl .tag{margin:0}
+.t .sl small{font-size:11px}
+.t .sl.tot{border-top:1px solid var(--line);margin-top:2px;padding-top:2px}
