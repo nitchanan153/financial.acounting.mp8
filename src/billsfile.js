@@ -108,7 +108,7 @@ async function blRun() {
     const open = ex.find(i => i.status === 'draft' && !(i.payments || []).length);
     if (ex.length && !open) { kept.push(ex[0].number); continue; } // already sent or paid: left as it is
     let doc, id;
-    if (open) { doc = JSON.parse(JSON.stringify(open)); delete doc.id; if (JSON.stringify(open.sections) !== JSON.stringify(b.secs)) delete doc.reviewed; doc.sections = b.secs; /* changed bills need checking again */ doc.payToAccountId ||= defaultPayTo(b.secs); id = open.id; replaced.push(open.number); }
+    if (open) { doc = JSON.parse(JSON.stringify(open)); delete doc.id; if (JSON.stringify(open.sections) !== JSON.stringify(b.secs)) { delete doc.reviewed; delete doc.review; delete doc.ready; } doc.sections = b.secs; /* changed bills need checking again */ doc.payToAccountId ||= defaultPayTo(b.secs); id = open.id; replaced.push(open.number); }
     else {
       const number = nextNo(S.settings.invoicePrefix || 'INV', b.month, nums); nums.push(number);
       doc = { number, studentId: b.sid, month: b.month, issueDate: `${b.month}-${pad(S.settings.issueDay || 1)}`, dueDate: `${b.month}-${pad(S.settings.dueDay || 3)}`, sections: b.secs, extras: [], payToAccountId: defaultPayTo(b.secs), status: 'draft', payments: [], checks: {}, checkedBy: [], note: '' };

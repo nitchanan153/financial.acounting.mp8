@@ -319,6 +319,15 @@ function checkersFor(inv) { return ['admin', ...uniq((inv.sections || []).map(s 
 // Only ids are stored; names are looked up when drawing. `checks` holds the role ticks imported from the old sheet.
 const checkedBy = inv => (inv.checkedBy || []).filter(c => c && c.id);
 const legacyChecks = inv => { const c = inv.checks || {}; return checkersFor(inv).filter(k => c[k]); };
+// The people who check each bill (ข้อมูลโรงเรียน › ผู้ตรวจบิล, "Mo, Oil" unless changed), then the admin marks it ready
+// to send. inv.review = { mo: {at, by}, oil: {at, by} } · inv.ready = {at, by} · inv.reviewed: the one "ตรวจบิล" tick used
+// until 7 Dec 2026, read as ready.
+const DEFAULT_REVIEWERS = ['Mo', 'Oil'];
+const reviewers = () => uniq((S.settings.reviewers && S.settings.reviewers.length ? S.settings.reviewers : DEFAULT_REVIEWERS).map(x => String(x).trim()).filter(Boolean))
+  .map(name => ({ k: name.toLowerCase().replace(/[.\s/\\]+/g, '_'), name }));
+const reviewOf = (inv, k) => (inv.review || {})[k] || null;
+const allReviewed = inv => reviewers().every(r => reviewOf(inv, r.k));
+const readyMark = inv => inv.ready || inv.reviewed || null;
 function verified(inv) { if (checkedBy(inv).length) return true; const c = inv.checks || {}; return checkersFor(inv).every(k => c[k]); }
 
 /* ================= signed-in person (claude.ai account) ================= */

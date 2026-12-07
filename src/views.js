@@ -182,7 +182,8 @@ function invInStep(i, step) {
   const st = payState(i);
   switch (step) {
     case 'all': return true;
-    case 'unreviewed': return !i.reviewed;
+    case 'unreviewed': return !allReviewed(i) && !readyMark(i);
+    case 'ready': return !!readyMark(i) && i.status === 'draft';
     case 'draft': return i.status === 'draft';
     case 'open': return ['sent', 'overdue', 'partial'].includes(st);
     case 'noreceipt': return st === 'paid' && !i.receiptSent;
@@ -211,7 +212,7 @@ function viewInvoices() {
   <div id="bl-box">${blHTML()}</div>
   ${monthChips('dash-month', sel, uniq(invMonths().concat([nextBillingMonth()])).sort())}
   <div class="card card-b" style="display:flex;flex-direction:column;gap:10px">
-    <div class="chips">${chip('all', 'ทั้งหมด')}${chip('unreviewed', 'ยังไม่ตรวจ')}${chip('draft', 'ยังไม่ส่งบิล')}${chip('open', 'รอรับเงิน')}${chip('overdue', 'เกินกำหนด')}${chip('noreceipt', 'ยังไม่ส่งใบเสร็จ')}${chip('paid', 'รับเงินแล้ว')}</div>
+    <div class="chips">${chip('all', 'ทั้งหมด')}${chip('unreviewed', 'ยังไม่ตรวจ')}${chip('ready', 'พร้อมส่ง')}${chip('draft', 'ยังไม่ส่งบิล')}${chip('open', 'รอรับเงิน')}${chip('overdue', 'เกินกำหนด')}${chip('noreceipt', 'ยังไม่ส่งใบเสร็จ')}${chip('paid', 'รับเงินแล้ว')}</div>
     <label class="search">${I.search}<input class="input" id="inv-q" type="search" placeholder="ค้นหาชื่อ / เลขที่บิล" value="${esc(S.ui.invQ)}" aria-label="ค้นหา"></label>
   </div>
   ${stale.length ? `<div class="banner toolbar" style="justify-content:space-between"><span>ยอดยกมาในบิลร่าง <b>${stale.length}</b> ใบ ไม่ตรงกับยอดล่าสุด (ชั่วโมงหรือการชำระของเดือนก่อนเปลี่ยนไป เช่น หลังนำเข้าตารางเรียน)</span><button class="btn primary sm" data-act="carry-refresh-all" data-v="${sel}">อัปเดตยอดยกมาทั้งหมด</button></div>` : ''}
@@ -220,7 +221,7 @@ function viewInvoices() {
 function invTable(month) {
   const list = invFiltered(month);
   if (!list.length) return `<div class="empty">ยังไม่มีบิลเดือน${esc(thMonthLong(month))} กด “สร้างบิลทั้งเดือน” เพื่อสร้างร่างให้ทุกวิชาที่เรียนอยู่</div>`;
-  return `<table class="t"><thead><tr><th class="sel"><input type="checkbox" id="inv-sel-all" aria-label="เลือกทั้งหมด" title="เลือกทั้งหมด"></th><th>เลขที่</th><th>นักเรียน</th><th>วิชา · ชม.</th><th class="n">ค่าเรียน</th><th class="n">ยอดยกมา</th><th class="n">ยอดชำระ</th><th class="n">รับแล้ว</th><th>สถานะ</th><th class="tick">ตรวจบิล</th><th class="tick">ส่งบิล</th><th class="tick">รับเงิน</th><th class="tick">ส่งใบเสร็จ</th><th></th></tr></thead><tbody>
+  return `<table class="t"><thead><tr><th class="sel"><input type="checkbox" id="inv-sel-all" aria-label="เลือกทั้งหมด" title="เลือกทั้งหมด"></th><th>เลขที่</th><th>นักเรียน</th><th>วิชา · ชม.</th><th class="n">ค่าเรียน</th><th class="n">ยอดยกมา</th><th class="n">ยอดชำระ</th><th class="n">รับแล้ว</th><th>สถานะ</th><th class="tick rv">ตรวจบิล<div class="rv-h">${reviewers().map(r => `<span>${esc(r.name)}</span>`).join('')}</div></th><th class="tick">พร้อมส่ง<div class="rv-h"><span>Admin</span></div></th><th class="tick">ส่งบิล</th><th class="tick">รับเงิน</th><th class="tick">ส่งใบเสร็จ</th><th></th></tr></thead><tbody>
   ${list.map(i => { const s = studentById(i.studentId), st = payState(i), carry = invCarry(i) - invExtras(i); return `<tr class="${INV_SEL.has(i.id) ? 'picked' : ''}">
     <td class="sel"><input type="checkbox" class="inv-sel" data-id="${esc(i.id)}" ${INV_SEL.has(i.id) ? 'checked' : ''} aria-label="เลือก ${esc(i.number)}"></td>
     <td class="inv-no"><button class="linkbtn doc-link" data-act="doc-invoice" data-id="${esc(i.id)}" title="เปิดใบแจ้งหนี้ ตรวจ / ดาวน์โหลด / พิมพ์"><b>${esc(i.number)}</b></button>${i.receiptNo && (i.payments || []).length ? `<div><button class="linkbtn doc-link small" data-act="doc-receipt" data-id="${esc(i.id)}" title="เปิดใบเสร็จรับเงิน">${esc(i.receiptNo)}</button></div>` : i.receiptNo ? `<div class="muted small">${esc(i.receiptNo)}</div>` : ''}</td>
@@ -232,15 +233,19 @@ function invTable(month) {
     <td>${statePill(st)}${['sent', 'overdue'].includes(st) && i.dueDate ? `<div class="muted small">ครบ ${thDate(i.dueDate)}</div>` : ''}</td>
     ${tickCells(i, st)}
     <td class="n" style="white-space:nowrap">${st !== 'paid' && st !== 'draft' && invPaid(i) > 0.005 ? `<button class="btn ghost sm" data-act="pay-new" data-id="${esc(i.id)}" title="บันทึกเงินที่รับเพิ่ม (จ่ายบางส่วน)">รับเงิน</button>` : ''}<button class="btn ghost sm" data-act="inv-edit" data-id="${esc(i.id)}">แก้ไข</button>${S.canWrite ? `<button class="btn ghost sm del-btn" data-act="inv-del-row" data-id="${esc(i.id)}" title="ลบบิล ${esc(i.number)}" aria-label="ลบบิล ${esc(i.number)}">ลบ</button>` : ''}</td></tr>`; }).join('')}
-  </tbody><tfoot><tr><td colspan="3">${list.length} บิล</td><td>${fmt(sum(list, invHours))} ชม.</td><td class="n">${fmt(sum(list, invSub))}</td><td class="n">${fmt(sum(list, i => invExtras(i) - invCarry(i)))}</td><td class="n">${fmt(sum(list, invTotal))}</td><td class="n">${fmt(sum(list, invPaid))}</td><td></td><td class="tick">${list.filter(i => i.reviewed).length}</td><td class="tick">${list.filter(i => i.status !== 'draft').length}</td><td class="tick">${list.filter(i => payState(i) === 'paid' && i.status !== 'draft').length}</td><td class="tick">${list.filter(i => i.receiptSent).length}</td><td></td></tr></tfoot></table>`;
+  </tbody><tfoot><tr><td colspan="3">${list.length} บิล</td><td>${fmt(sum(list, invHours))} ชม.</td><td class="n">${fmt(sum(list, invSub))}</td><td class="n">${fmt(sum(list, i => invExtras(i) - invCarry(i)))}</td><td class="n">${fmt(sum(list, invTotal))}</td><td class="n">${fmt(sum(list, invPaid))}</td><td></td><td class="tick rv"><div class="rv-box">${reviewers().map(r => `<span>${list.filter(i => reviewOf(i, r.k)).length}</span>`).join('')}</div></td><td class="tick">${list.filter(readyMark).length}</td><td class="tick">${list.filter(i => i.status !== 'draft').length}</td><td class="tick">${list.filter(i => payState(i) === 'paid' && i.status !== 'draft').length}</td><td class="tick">${list.filter(i => i.receiptSent).length}</td><td></td></tr></tfoot></table>`;
 }
-// ตรวจบิล · ส่งบิล · รับเงิน · ส่งใบเสร็จ: who ticked and when is kept on the bill
+// ตรวจบิล (one box per reviewer) · พร้อมส่ง (admin) · ส่งบิล · รับเงิน · ส่งใบเสร็จ: who ticked and when is kept on the bill
 const tickWhen = x => x && x.at ? thDate(String(x.at).slice(0, 10)) : '';
 function tickCells(i, st) {
   const dis = S.canWrite ? '' : 'disabled', paid = st === 'paid' && i.status !== 'draft', id = esc(i.id);
   const lastPay = (i.payments || []).slice(-1)[0];
   const cell = (key, on, when, title, off) => `<td class="tick"><label title="${esc(title)}"><input type="checkbox" data-tick="${key}" data-id="${id}" ${on ? 'checked' : ''} ${dis || off ? 'disabled' : ''}>${on && when ? `<span>${esc(when)}</span>` : ''}</label></td>`;
-  return cell('reviewed', !!i.reviewed, tickWhen(i.reviewed), i.reviewed ? `ตรวจบิลแล้ว โดย ${personName(i.reviewed.by) || '-'}` : 'ติ๊กเมื่อตรวจใบแจ้งหนี้แล้วว่าถูกต้อง')
+  const by = x => `${tickWhen(x)}${x.by ? ` · กดโดย ${personName(x.by)}` : ''}`;
+  const rv = `<td class="tick rv"><div class="rv-box">${reviewers().map(r => { const x = reviewOf(i, r.k);
+    return `<label title="${esc(x ? `${r.name} ตรวจแล้ว ${by(x)}` : `ติ๊กเมื่อ ${r.name} ตรวจใบแจ้งหนี้แล้วว่าถูกต้อง`)}"><input type="checkbox" data-tick="rv:${esc(r.k)}" data-id="${id}" ${x ? 'checked' : ''} ${dis} aria-label="${esc(r.name)} ตรวจบิล ${esc(i.number)}"></label>`; }).join('')}</div></td>`;
+  const ready = readyMark(i), left = reviewers().filter(r => !reviewOf(i, r.k)).map(r => r.name);
+  return rv + cell('ready', !!ready, tickWhen(ready), ready ? `Admin: พร้อมส่ง ${by(ready)}` : left.length ? `Admin ติ๊กเมื่อบิลพร้อมส่ง (${left.join(', ')} ยังไม่ได้ตรวจ)` : 'Admin ติ๊กเมื่อบิลพร้อมส่ง')
     + cell('sent', i.status !== 'draft', tickWhen(i.invoiceSent) || (i.status !== 'draft' ? '✓' : ''), i.status !== 'draft' ? 'ส่งใบแจ้งหนี้ให้ผู้ปกครองแล้ว' : 'ติ๊กเมื่อส่งใบแจ้งหนี้ให้ผู้ปกครองแล้ว')
     + cell('paid', paid, paid && lastPay && lastPay.date ? thDate(lastPay.date) : '', paid ? `รับเงินแล้ว ${baht(invPaid(i))}` : `ติ๊กเมื่อได้รับเงินครบ ${baht(invDue(i))}`)
     + cell('receipt', !!i.receiptSent, tickWhen(i.receiptSent), i.receiptSent ? 'ส่งใบเสร็จแล้ว' : paid ? 'ติ๊กเมื่อส่งใบเสร็จให้ผู้ปกครองแล้ว' : 'ส่งใบเสร็จได้เมื่อรับเงินแล้ว', !paid && !i.receiptSent);
@@ -287,10 +292,10 @@ function invBulkHTML(month) {
   const shown = invFiltered(month), n = shown.filter(i => INV_SEL.has(i.id)).length;
   const allBox = `<label class="check"><input type="checkbox" id="inv-sel-all2" ${shown.length && n === shown.length ? 'checked' : ''} ${shown.length ? '' : 'disabled'}> เลือกทั้งหมด${shown.length ? ` (${shown.length} ใบที่แสดง)` : ''}</label>`;
   const sel = invSelected(month);
-  if (!sel.length) return `<div class="bulk-bar idle">${allBox}<span class="muted small">เลือกบิลแล้วกด ตรวจบิล / ส่งบิล / รับเงิน / ส่งใบเสร็จ ได้ทีเดียวหลายใบ</span></div>`;
+  if (!sel.length) return `<div class="bulk-bar idle">${allBox}<span class="muted small">เลือกบิลแล้วกด ตรวจบิล / พร้อมส่ง / ส่งบิล / รับเงิน / ส่งใบเสร็จ ได้ทีเดียวหลายใบ</span></div>`;
   const due = sel.filter(i => invDue(i) > 0.005);
   return `<div class="bulk-bar">${allBox}<span>เลือก <b>${sel.length}</b> ใบ${due.length ? ` · ยังค้าง ${due.length} ใบ รวม <b>${baht(sum(due, invDue))}</b>` : ' · จ่ายครบทุกใบแล้ว'}</span>
-    <div class="r">${[['reviewed', 'ตรวจบิลแล้ว', sel.filter(i => !i.reviewed).length], ['sent', 'ส่งบิลแล้ว', sel.filter(i => i.status === 'draft').length], ['receipt', 'ส่งใบเสร็จแล้ว', sel.filter(i => payState(i) === 'paid' && i.status !== 'draft' && !i.receiptSent).length]]
+    <div class="r">${[...reviewers().map(r => [`rv:${r.k}`, `${r.name} ตรวจแล้ว`, sel.filter(i => !reviewOf(i, r.k)).length]), ['ready', 'พร้อมส่ง', sel.filter(i => !readyMark(i)).length], ['sent', 'ส่งบิลแล้ว', sel.filter(i => i.status === 'draft').length], ['receipt', 'ส่งใบเสร็จแล้ว', sel.filter(i => payState(i) === 'paid' && i.status !== 'draft' && !i.receiptSent).length]]
       .filter(x => x[2]).map(([k, l, n]) => `<button class="btn sm" data-act="tick-sel" data-v="${k}">${I.check}${l} (${n})</button>`).join('')}${due.length ? `<button class="btn primary sm" data-act="inv-paid-sel" data-v="${esc(month)}">${I.check}รับเงินแล้ว (${due.length} ใบ)</button>` : ''}${S.canWrite ? `<button class="btn danger sm" data-act="inv-del-sel">ลบ ${sel.length} ใบ</button>` : ''}<button class="btn ghost sm" data-act="inv-sel-clear">ล้างที่เลือก</button></div></div>`;
 }
 function updateInvBulk() {
@@ -381,7 +386,7 @@ function viewMaster() {
 const MASTER = {
   school() {
     const dv = k => FD.school && k in FD.school.values ? FD.school.values[k] : null;
-    const s = { ...S.settings, subjects: (S.settings.subjects || []).join(', ') }; SCHOOL_KEYS.forEach(k => { if (dv(k) !== null) s[k] = dv(k); });
+    const s = { ...S.settings, subjects: (S.settings.subjects || []).join(', '), reviewers: reviewers().map(r => r.name).join(', ') }; SCHOOL_KEYS.forEach(k => { if (dv(k) !== null) s[k] = dv(k); });
     const f = (k, l, extra = '') => `<label class="f">${l}<input class="input" id="set-${k}" value="${esc(s[k] ?? '')}" ${extra}></label>`;
     return `<div id="school-bar">${schoolBarHTML()}</div><div class="card card-b" id="school-form" style="display:flex;flex-direction:column;gap:14px">
       <div class="grid3">${f('schoolName', 'ชื่อโรงเรียน (หัวบิล)')}${f('phone', 'Call')}${f('lineId', 'Line')}</div>
@@ -389,6 +394,7 @@ const MASTER = {
       <div class="grid4">${f('invoicePrefix', 'คำนำหน้าเลขบิล')}${f('receiptPrefix', 'คำนำหน้าเลขใบเสร็จ')}${f('issueDay', 'วันที่ออกบิล (วันที่ของเดือน)', 'type="number" min="1" max="28"')}${f('dueDay', 'วันครบกำหนดชำระ', 'type="number" min="1" max="28"')}</div>
       <div class="grid2"><label class="f">บัญชีรับเงินกลาง (ใช้เมื่อบิลมีหลายครู)<select class="input" id="set-defaultAccountId"><option value="">–</option>${S.accounts.map(a => `<option value="${esc(a.id)}" ${s.defaultAccountId === a.id ? 'selected' : ''}>${esc(accLabel(a))}</option>`).join('')}</select></label>
       <label class="f">วิชาที่เปิดสอน (คั่นด้วยจุลภาค)<input class="input" id="set-subjects" value="${esc(s.subjects || '')}"></label></div>
+      <div class="grid2"><label class="f">ผู้ตรวจบิล (ช่องติ๊ก “ตรวจบิล” ในหน้าบิลรายเดือน คั่นด้วยจุลภาค)<input class="input" id="set-reviewers" value="${esc(s.reviewers || '')}" placeholder="Mo, Oil"></label></div>
       <div><button class="btn primary" data-act="save-school">บันทึก</button></div></div>`;
   },
   students() {

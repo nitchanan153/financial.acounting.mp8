@@ -432,7 +432,11 @@ async function setTick(id, key, on) {
   if (!S.canWrite) { toast(writeErrorText({ code: 'permission_denied' })); return render(); }
   if (key === 'paid') return on ? markPaid([id], false, back) : unmarkPaid(inv);
   const d = JSON.parse(JSON.stringify(inv)), mark = { at: new Date().toISOString(), by: ME.id || null };
-  if (key === 'reviewed') { if (on) d.reviewed = mark; else delete d.reviewed; }
+  if (key.startsWith('rv:')) { const k = key.slice(3); d.review = { ...(d.review || {}) }; if (on) d.review[k] = mark; else delete d.review[k]; if (!Object.keys(d.review).length) delete d.review; }
+  else if (key === 'ready') {
+    if (on) { d.ready = mark; const left = reviewers().filter(r => !reviewOf(d, r.k)).map(r => r.name); if (left.length) toast(`พร้อมส่งแล้ว · ${left.join(', ')} ยังไม่ได้ตรวจ`, 5000); }
+    else { delete d.ready; delete d.reviewed; }
+  }
   else if (key === 'sent') {
     if (on) { d.status = 'sent'; d.invoiceSent = mark; }
     else if ((d.payments || []).length) { toast('บิลนี้รับเงินแล้ว ยกเลิกการส่งไม่ได้ (ยกเลิกการรับเงินก่อน)', 5000); return render(); }
@@ -449,15 +453,16 @@ function unmarkPaid(inv) {
   }, () => { closeModal(); render(); });
 }
 async function tickSelected(key) {
-  const list = invSelected(S.ui.month).filter(i => key === 'reviewed' ? !i.reviewed : key === 'sent' ? i.status === 'draft' : payState(i) === 'paid' && i.status !== 'draft' && !i.receiptSent);
+  const rv = key.startsWith('rv:') ? key.slice(3) : null;
+  const list = invSelected(S.ui.month).filter(i => rv ? !reviewOf(i, rv) : key === 'ready' ? !readyMark(i) : key === 'sent' ? i.status === 'draft' : payState(i) === 'paid' && i.status !== 'draft' && !i.receiptSent);
   if (!list.length) return;
   const mark = { at: new Date().toISOString(), by: ME.id || null }; let n = 0;
   for (const inv of list) {
     const d = JSON.parse(JSON.stringify(inv));
-    if (key === 'reviewed') d.reviewed = mark; else if (key === 'sent') { d.status = 'sent'; d.invoiceSent = mark; } else d.receiptSent = mark;
+    if (rv) d.review = { ...(d.review || {}), [rv]: mark }; else if (key === 'ready') d.ready = mark; else if (key === 'sent') { d.status = 'sent'; d.invoiceSent = mark; } else d.receiptSent = mark;
     try { await saveWithRetry('invoices', inv.id, clean(d)); n++; } catch (e) { break; }
   }
-  toast(`${{ reviewed: 'ตรวจบิลแล้ว', sent: 'ส่งบิลแล้ว', receipt: 'ส่งใบเสร็จแล้ว' }[key]} ${n} ใบ`); render();
+  toast(`${rv ? `${reviewers().find(r => r.k === rv)?.name || ''} ตรวจแล้ว` : { ready: 'พร้อมส่ง', sent: 'ส่งบิลแล้ว', receipt: 'ส่งใบเสร็จแล้ว' }[key]} ${n} ใบ`); render();
 }
 
 /* ================= batch: bills for a whole month ================= */
@@ -648,12 +653,13 @@ async function saveStudent() {
     if (back) { ED = back; if (ED.d.status === 'draft') ED.d.sections.forEach(x => { const q = saved[x.courseId]; if (q) { x.rate = +q.price || 0; x.qual = q.name; } }); openModal(invoiceHTML(), 'wide'); bindInvoice(); fitAll($('#ed-paper')); }
   } catch (e) { btn.disabled = false; }
 }
-const SCHOOL_KEYS = ['schoolName', 'phone', 'lineId', 'address', 'invoicePrefix', 'receiptPrefix', 'issueDay', 'dueDay', 'defaultAccountId', 'subjects'];
+const SCHOOL_KEYS = ['schoolName', 'phone', 'lineId', 'address', 'invoicePrefix', 'receiptPrefix', 'issueDay', 'dueDay', 'defaultAccountId', 'subjects', 'reviewers'];
 const schoolPart = s => JSON.stringify(SCHOOL_KEYS.map(k => s[k] ?? ''));
 async function saveSchool() {
   const g = k => $('#set-' + k).value.trim();
   if (FD.school && !FD.school.ack && schoolPart(S.settings) !== FD.school.base && S.settings.editedBy !== ME.id) { FD.school.ack = true; return toast(conflictText(S.settings), 10000); }
-  const s = { ...S.settings, schoolName: g('schoolName'), phone: g('phone'), lineId: g('lineId'), address: g('address'), invoicePrefix: g('invoicePrefix') || 'INV', receiptPrefix: g('receiptPrefix') || 'RC', issueDay: +g('issueDay') || 1, dueDay: +g('dueDay') || 3, defaultAccountId: g('defaultAccountId'), subjects: g('subjects').split(',').map(x => x.trim()).filter(Boolean) };
+  const s = { ...S.settings, schoolName: g('schoolName'), phone: g('phone'), lineId: g('lineId'), address: g('address'), invoicePrefix: g('invoicePrefix') || 'INV', receiptPrefix: g('receiptPrefix') || 'RC', issueDay: +g('issueDay') || 1, dueDay: +g('dueDay') || 3, defaultAccountId: g('defaultAccountId'), subjects: g('subjects').split(',').map(x => x.trim()).filter(Boolean), reviewers: uniq(g('reviewers').split(',').map(x => x.trim()).filter(Boolean)) };
+  if (!s.reviewers.length) delete s.reviewers; // empty: Mo, Oil
   await store.set('settings', 'main', clean(s)); FD.school = null; toast('บันทึกแล้ว'); render();
 }
 // "Yr1-Yr8, G10" -> ['Yr1', ..., 'Yr8', 'G10']

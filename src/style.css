@@ -489,3 +489,8 @@ select.tsel{min-width:100px}
 .paper .d-tot .tr.ex > span:first-child{flex:1}
 .paper .d-tot .tr.ex > span:last-child{width:120px}
 .paper .d-tot .ed-tools{justify-content:flex-start;margin:2px 0}
+/* ตรวจบิล: one box per reviewer (Mo, Oil) under the column name */
+.t th .rv-h{display:flex;justify-content:center;gap:6px;font-size:10.5px;font-weight:500;color:var(--ink-3);margin-top:1px}
+.t th.tick.rv,.t td.tick.rv{width:auto;min-width:64px}
+.t th.tick.rv .rv-h span,.t td.tick.rv .rv-box > *{min-width:24px;text-align:center}
+.t td.tick .rv-box{display:flex;justify-content:center;gap:6px}
