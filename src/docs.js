@@ -28,10 +28,6 @@ function headBlock(title, metaRows, extra = '') {
   return `<div class="d-head"><div class="d-org"><img class="d-logo" src="${LOGO_SRC}" alt="${esc(st.schoolName || 'Morpheus Academy')}">${st.phone ? `<div>Call : ${esc(st.phone)}</div>` : ''}${st.lineId ? `<div>Line : ${esc(st.lineId)}</div>` : ''}${st.address ? `<div>${esc(st.address)}</div>` : ''}</div>
     <div class="d-title"><h2>${title}</h2><div class="d-meta">${metaRows.map(([k, v]) => `<span>${k}</span><b>${v && v.h !== undefined ? v.h : esc(v)}</b>`).join('')}</div>${extra}</div></div>`;
 }
-function forBlock(inv) {
-  const s = studentById(inv.studentId) || {};
-  return `<div class="d-box"><div class="lbl">Invoice for</div><b>${esc(s.name || '')}</b><div>${esc(yearEn(s.year))}</div>${s.school ? `<div>${esc(s.school)}</div>` : ''}${s.parentName ? `<div>Parent: ${esc(s.parentName)}</div>` : ''}</div>`;
-}
 /* ---------- invoice ---------- */
 const thb = n => `${en(n)} THB`, sthb = n => `${signed(n)} THB`;
 const hr1 = h => { const r = r2(+h || 0); return Number.isInteger(r * 10) ? r.toFixed(1) : String(r); }; // 2.0 · 1.5 · 0.25
@@ -210,7 +206,7 @@ function invoiceNotes(inv) {
   const t = String(inv.note || '').trim();
   return t ? [esc(t)] : [];
 }
-function totalsHTML(inv) {
+function totalsHTML(inv, receipt) { // receipt: without paid-to-date (the receipt lists the payments)
   const E = EDM, secs = inv.sections || [], total = invTotal(inv), paid = invPaid(inv), row = (k, v) => `<div class="tr"><span>${k}</span><span>${v}</span></div>`;
   const twice = s => secs.filter(x => x.subject === s.subject).length > 1;
   const pm = enMonth(shiftMonth(inv.month, -1));
@@ -228,7 +224,7 @@ function totalsHTML(inv) {
     ${E ? '<div class="ed-only ed-tools"><button class="ed-add" data-act="extra-add">+ เพิ่มรายการปรับยอด</button></div>' : ''}
     <div class="tr gt"><span>Total Amount Due</span><span>${calc('t.total', `฿${en(Math.max(0, Math.round(total)))}`)}</span></div>
     ${total < -0.5 ? row('Credit remaining after this invoice', calc('t.cr', bt(-total))) : ''}
-    ${paid > 0.005 && total > 0.005 ? row('Paid to date', calc('t.paid', bt(paid))) + (total - paid > 0.5 ? row('<b>Balance due</b>', calc('t.bal', `<b>${bt(total - paid)}</b>`)) : '') : ''}</div>`;
+    ${!receipt && paid > 0.005 && total > 0.005 ? row('Paid to date', calc('t.paid', bt(paid))) + (total - paid > 0.5 ? row('<b>Balance due</b>', calc('t.bal', `<b>${bt(total - paid)}</b>`)) : '') : ''}</div>`;
 }
 function partiesBlock(inv) {
   const E = EDM, s = studentById(inv.studentId) || {}, nu = E && ED && ED.newStu ? ED.newStu : null;
@@ -269,21 +265,23 @@ function invoiceDoc(inv, edit) {
     <div class="d-foot">${esc(S.settings.schoolName || 'Morpheus Academy')} · Thank you</div></div>`;
   } finally { EDM = false; }
 }
+// the name written as the signature on every receipt (Brush Script MT, see .d-sign .sig)
+const RECEIPT_SIGNER = 'MP';
+/* Receipt: the same subjects as the invoice (last month's classes and this month's booked classes, then the totals),
+   the payments received, and "Received by MP" with the date the bill was ticked รับเงิน (else the latest payment's). */
 function receiptDoc(inv) {
   const total = invTotal(inv), paid = invPaid(inv), pays = (inv.payments || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-  const last = pays.filter(p => p.date).pop();
-  return `<div class="paper auto">${paid >= total - 0.5 ? `<div class="stamp">PAID<small>${esc(last ? enDay(last.date) : '')}</small></div>` : ''}
+  const last = pays.filter(p => p.date).pop(), ticked = pays.filter(p => p.note === 'กดว่าจ่ายแล้ว' && p.date).pop(), signed_ = (ticked || last || {}).date;
+  return `<div class="paper auto inv rc">${paid >= total - 0.5 ? `<div class="stamp">PAID<small>${esc(last ? enDay(last.date) : '')}</small></div>` : ''}
     ${headBlock('Receipt', [['Receipt #', inv.receiptNo || '–'], ['Date', enDate(last ? last.date : inv.issueDate)], ['Invoice #', inv.number]])}
-    <div class="d-parties">${forBlock(inv).replace('Invoice for', 'Received from')}<div class="d-box"><div class="lbl">For</div><b>Tuition fee – ${esc(enMonthYear(inv.month))}</b><div>${(inv.sections || []).map(s => `${esc(s.subject)} · ${esc(tName(s.teacherId))} (${en(s.plannedHours)} hr)`).join('<br>')}</div></div></div>
-    <table class="d-t"><thead><tr><th>Description</th><th class="n">Hr.</th><th class="n">Unit price</th><th class="n">Amount</th></tr></thead><tbody>
-      ${(inv.sections || []).map(s => `<tr><td>${esc(s.subject)} ${esc(tName(s.teacherId))} – ${esc(enMonth(inv.month))}</td><td class="n">${en(s.plannedHours)}</td><td class="n">${en(s.rate)}</td><td class="n">${en(secSub(s))}</td></tr>${Math.abs(+s.carry || 0) > 0.005 ? `<tr><td>${s.carry > 0 ? 'Credit' : 'Balance'} brought forward – ${esc(s.subject)}</td><td></td><td></td><td class="n">${signed(-s.carry)}</td></tr>` : ''}`).join('')}
-      ${(inv.extras || []).map(x => `<tr><td>${esc(x.label)}</td><td></td><td></td><td class="n">${signed(x.amount)}</td></tr>`).join('')}
-    </tbody><tfoot><tr><td colspan="3">Total Amount Due</td><td class="n">${en(total)}</td></tr></tfoot></table>
+    ${partiesBlock(inv).replace('>Invoice for<', '>Received from<').replace('>Payable to<', '>Paid to<')}
+    ${(inv.sections || []).map((sec, si) => `<div class="d-sec">${secHead(inv, sec, si)}${actualHTML(inv, sec, si)}${planHTML(inv, sec, si)}</div>`).join('')}
+    <div class="d-sum"><div></div>${totalsHTML(inv, true)}</div>
     <table class="d-t sm"><thead><tr><th>Payment received</th><th>From</th><th>To account</th><th class="n">Amount</th></tr></thead><tbody>
       ${pays.map(p => { const a = accountById(p.toAccountId); return `<tr><td>${p.date ? esc(enDate(p.date)) : 'Received'}${p.time ? ' ' + esc(p.time) : ''}</td><td>${esc(BANK_LABEL[p.fromBank] || p.fromBank || '')}</td><td>${a ? esc(`${BANK_LABEL[a.bank] || a.bank} ${a.accountNo}`) : ''}</td><td class="n">${en(p.amount)}</td></tr>`; }).join('')}
     </tbody></table>
     <div class="d-sum"><div class="d-words">${esc(enWords(paid))}</div><div class="d-totals"><span class="gt">Amount received</span><span class="gt">฿${en(paid)}</span>${total - paid > 0.5 ? `<span>Balance due</span><span>${en(total - paid)}</span>` : ''}</div></div>
-    <div class="d-sign"><div><div class="ln">Received by</div></div><div><div class="ln">Date</div></div></div>
+    <div class="d-sign"><div><div class="sig">${esc(RECEIPT_SIGNER)}</div><div class="ln">Received by</div></div><div><div class="sig-d">${signed_ ? esc(enDate(signed_)) : ''}</div><div class="ln">Date</div></div></div>
     <div class="d-foot">${esc(S.settings.schoolName || 'Morpheus Academy')} · Thank you</div></div>`;
 }
 const docHTML = () => { const inv = docInv(); return inv ? (DOC.kind === 'receipt' ? receiptDoc(inv) : invoiceDoc(inv)) : ''; };
@@ -305,7 +303,7 @@ function renderDocModal() {
 function fitPaper() { const w = $('#paper-wrap'), s = $('#paper-scale'); if (!w || !s) return; const p = s.firstElementChild, k = Math.min(1, (w.clientWidth - 32) / 794); s.style.transform = `scale(${k})`; s.style.height = (p.offsetHeight * k) + 'px'; s.style.width = (794 * k) + 'px'; }
 window.addEventListener('resize', () => fitPaper());
 async function capturePaper() {
-  await Promise.all([loadLib('h2c'), ...(document.fonts ? ['300 15px Lexend', '400 15px Lexend', '500 15px Lexend', '600 15px Lexend', '700 15px Lexend', '500 21px "Lexend Giga"', '700 22px "Lexend Giga"', '400 11px "Lexend Giga"'].map(f => document.fonts.load(f).catch(() => null)) : [])]);
+  await Promise.all([loadLib('h2c'), ...(document.fonts ? ['300 15px Lexend', '400 15px Lexend', '500 15px Lexend', '600 15px Lexend', '700 15px Lexend', '500 21px "Lexend Giga"', '700 22px "Lexend Giga"', '400 11px "Lexend Giga"', '400 40px "Brush Script MT"', '400 40px Yesteryear'].map(f => document.fonts.load(f).catch(() => null)) : [])]);
   if (document.fonts) await document.fonts.ready;
   const stage = $('#render-stage'); stage.innerHTML = docHTML(); const paper = stage.firstElementChild;
   const top = paper.getBoundingClientRect().top;

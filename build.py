@@ -23,7 +23,7 @@ def page(js):
 <title>Morpheus รายรับค่าเรียน</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Lexend:wght@300;400;500;600;700&family=Lexend+Giga:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Lexend:wght@300;400;500;600;700&family=Lexend+Giga:wght@400;500;600&family=Yesteryear&display=swap" rel="stylesheet">
 <style>
 {css}
 </style>

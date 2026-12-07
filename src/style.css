@@ -515,3 +515,8 @@ select.tsel{min-width:100px}
 .t tr.grp b{font-size:13.5px}
 .lvl-pick{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2);white-space:nowrap}
 .lvl-pick select{width:auto;min-width:190px}
+/* receipt: "Received by" signed MP in Brush Script MT (Windows / Mac; elsewhere a similar script), the date beside it */
+.paper .d-sign .sig{font-family:"Brush Script MT","Brush Script Std","Brush Script",Yesteryear,cursive;font-size:40px;line-height:1;color:#123f5e;height:46px;display:flex;align-items:flex-end;justify-content:center;font-style:normal;font-weight:400}
+.paper .d-sign .sig-d{height:46px;display:flex;align-items:flex-end;justify-content:center;font-size:15px;font-weight:600;color:#1f2a35;padding-bottom:4px}
+.paper .d-sign .sig + .ln,.paper .d-sign .sig-d + .ln{margin-top:2px}
+.paper.inv.rc .d-sign{padding-top:18px}
