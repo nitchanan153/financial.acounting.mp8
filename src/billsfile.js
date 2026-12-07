@@ -91,6 +91,7 @@ async function blRun() {
     const creditH = Math.min(+r.creditH || 0, r.booked); // credit beyond this month's hours stays with the timetable
     const sec = { courseId: cid, subject: course.subject || r.subject, teacherId: course.teacherId, qual: qualName(course), rate, plannedHours: r.booked, carry: Math.round(creditH * rate), creditHours: creditH,
       classes: (r.list || []).map(c => ({ date: c.date, start: c.start, end: c.end, hours: c.hours, status: c.status, note: c.note || '', planned: true })) };
+    if (!(r.list || []).length && (r.timeText || r.dateText)) sec.classText = r.timeText || r.dateText; // the file's words when they could not be read as dates
     const b = (bills[sid + '|' + r.month] ||= { sid, month: r.month, secs: [], fileAmount: 0, name: r.name });
     b.secs.push(sec); b.fileAmount = r2(b.fileAmount + (r.amount !== null && r.amount !== undefined ? r.amount : sec.plannedHours * rate - sec.carry));
   }

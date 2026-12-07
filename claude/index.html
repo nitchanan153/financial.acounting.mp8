@@ -462,6 +462,14 @@ select.tsel{min-width:100px}
 .rate-in input{width:96px}
 @media (max-width:700px){.prev-sum{grid-template-columns:1fr 1fr}}
 .prev-sum .input.ro{display:block;background:transparent;border-color:transparent;padding-left:0;white-space:nowrap;font-weight:600}
+/* invoice: the booked days written out */
+.paper .d-kv{width:100%;border-collapse:collapse;table-layout:fixed;margin:6px 0 2px;font-size:12.5px;line-height:1.45}
+.paper .d-kv th{text-align:left;font-weight:600;color:#1b5b87;padding:5px 10px;vertical-align:top;background:#eef4fa;border-bottom:1px solid #fff}
+.paper .d-kv td{padding:5px 10px;color:#2c3a47;background:#f7fafd;border-bottom:1px solid #fff}
+.paper .d-kv.act th{color:#2e7553;background:#eaf5ee}
+.paper .d-kv.act td{background:#f6fbf8}
+.bill-words,.sec-words{margin-top:10px}
+.sec-words{margin-bottom:4px}
 
 </style>
 </head>
@@ -1467,6 +1475,7 @@ function newSecHTML(sec, si) {
     <h3><span>${esc(secLabel(sec))} <span class="tag">วิชาใหม่</span></span><span class="toolbar"><label class="small" style="display:flex;align-items:center;gap:6px">Qualification ${qualSelect(`data-nq="${si}" style="width:auto"`, board, sec._new.qualId)}</label>
       ${rateInput(sec, si)}<button class="btn ghost sm" data-act="sec-del" data-i="${si}">เอาออก</button></span></h3>
     ${sec._new.qualId || sec.rate ? '' : '<div class="warn-t small">เลือก Qualification หรือใส่ราคาต่อชั่วโมง</div>'}
+    ${secWordsHTML(sec, si)}
     <div class="sub-h">เดือนนี้ (${esc(thMonthLong(ED.d.month))}) · Planned Classes</div>
     ${classesHTML(sec, si)}
   </div>`;
@@ -1499,6 +1508,7 @@ function autoClasses(d) {
 function prevSourceClasses(d, sec) {
   const pm = shiftMonth(d.month, -1), u = sec.courseId ? usageOf(sec.courseId, pm) : null;
   if (u) return JSON.parse(JSON.stringify(u.list || []));
+  if (sec.courseId && prevBillClasses(d, sec).length) return JSON.parse(JSON.stringify(prevBillClasses(d, sec))); // last month's bill, sent or not
   const prev = sec.courseId ? (ledgers()[sec.courseId] || []).find(x => x.month === pm) : null;
   return prev ? JSON.parse(JSON.stringify(prev.items.flatMap(({ sec: ps }) => ps.classes || []))) : [];
 }
@@ -1516,7 +1526,12 @@ function invoiceHTML() {
       <label class="f">Submitted on<input class="input" type="date" data-f="issueDate" value="${esc(d.issueDate || '')}"></label>
       <label class="f">Due date<input class="input" type="date" data-f="dueDate" value="${esc(d.dueDate || '')}"></label></div>
       ${s ? `<div class="muted small">${esc([yearEn(s.year), BOARDS[stuBoard(s)], s.school].filter(Boolean).join(' · '))}${s.parentName ? ' · ผู้ปกครอง ' + esc(s.parentName) : ''}</div>` : ED.newStu ? newStudentHTML() : `<div class="muted small">${ED.stuAmb ? `<span class="warn-t">มีนักเรียนชื่อ ${esc(ED.stuAmb)} หลายคน เลือกจากรายชื่อ</span> · ` : ''}เลือกนักเรียนแล้วระบบจะดึงวิชาที่เรียนอยู่ พร้อมเครดิตหรือยอดค้างจากเดือนก่อนมาให้ · ชื่อที่ไม่มีในรายชื่อ (เช่น มาทดลองเรียน) พิมพ์ได้เลย</div>`}
+      ${s || ED.newStu || ED.id ? `<div class="grid3 bill-words">
+        <label class="f">เลขที่บิล (Invoice #)<input class="input" data-f="number" value="${esc(d.number || '')}" placeholder="ออกให้เองตอนบันทึก"></label>
+        <label class="f">ชื่อบนบิล (Invoice for)<input class="input" data-f="billName" value="${esc(d.billName || '')}" placeholder="${esc(s ? s.name : ED.newStu ? ED.newStu.name : '')}"></label>
+        <label class="f">Year / Grade บนบิล<input class="input" data-f="billYear" value="${esc(d.billYear || '')}" placeholder="${esc(s ? yearEn(s.year) : ED.newStu ? yearEn(ED.newStu.year) : '')}"></label></div>` : ''}
     </div>
+    <datalist id="subj-dl">${subjectChoices().map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist>
     ${d.sections.map((sec, si) => sectionHTML(sec, si)).join('')}
     ${s || ED.newStu ? newSubjectHTML() : ''}
     ${s ? `<div class="toolbar">${others.length ? `<select class="input" id="add-course" style="width:auto">${others.map(c => opt(c.id, `${c.subject} · ${tName(c.teacherId)}`)).join('')}</select><button class="btn sm" data-act="sec-add">${I.plus}เพิ่มวิชานี้ในบิล</button>` : ''}<button class="btn ghost sm" data-act="student-edit" data-id="${esc(s.id)}">จัดการวิชาของนักเรียน</button></div>` : ''}
@@ -1560,6 +1575,7 @@ function sectionHTML(sec, si) {
   if (sec._new) return newSecHTML(sec, si);
   return `<div class="sect">
     <h3><span>${esc(secLabel(sec))}${q ? ` <span class="tag">${esc(q)}</span>` : ''}</span><span class="toolbar">${priceHint}${rateInput(sec, si)}<button class="btn ghost sm" data-act="sec-del" data-i="${si}">เอาออก</button></span></h3>
+    ${secWordsHTML(sec, si)}
     ${prevHTML(sec, si, drift ? live : null)}
     ${usageLine(sec, si)}
     <div class="sub-h">เดือนนี้ (${esc(thMonthLong(d.month))}) · Planned Classes</div>
@@ -1568,7 +1584,7 @@ function sectionHTML(sec, si) {
 }
 function classesHTML(sec, si) {
   const pc = plannedClassHours(sec);
-  return `<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่</th><th>เริ่ม</th><th>เลิก</th><th style="width:80px">ชม.</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
+  return `${sec.classText && !(sec.classes || []).length ? `<div class="muted small">วันเรียนตามไฟล์: ${esc(sec.classText)}</div>` : ''}<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่</th><th>เริ่ม</th><th>เลิก</th><th style="width:80px">ชม.</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
     ${(sec.classes || []).map((c, ci) => `<tr${c.planned ? '' : ' class="row-added"'}>
       <td><input class="input" type="date" data-c="${si}.${ci}.date" value="${esc(c.date)}" aria-label="วันที่"></td>
       <td style="width:112px">${timeSelect(`${si}.${ci}.start`, c.start || '', 'เวลาเริ่ม')}</td><td style="width:112px">${timeSelect(`${si}.${ci}.end`, c.end || '', 'เวลาเลิก')}</td>
@@ -1613,6 +1629,13 @@ function prevHTML(sec, si, live) { // "Actual Classes Conducted – {last month}
 }
 // last month's classes or payment changed: the balance they add up to becomes this bill's carried amount
 function carryFromPrev(sec) { const st = lastMonthStatement(ED.d, sec); if (st) sec.carry = st.auto; }
+function secWordsHTML(sec, si) {
+  return `<div class="grid4 sec-words">
+    <label class="f">วิชาบนบิล<input class="input" list="subj-dl" data-t="${si}.subject" value="${esc(sec.subject || '')}"></label>
+    <label class="f">ครู<select class="input" data-t="${si}.teacherId">${teachersSorted().map(t => opt(t.id, t.name, t.id === sec.teacherId)).join('')}</select></label>
+    <label class="f">ระดับ (LEVEL)<input class="input" data-t="${si}.qual" value="${esc(secQual(sec))}"></label>
+    <label class="f">บรรทัดชั่วโมงที่จอง<input class="input" data-t="${si}.planLabel" value="${esc(sec.planLabel || '')}" placeholder="Booked hours"></label></div>`;
+}
 function setNewQual(sec, qid) { const q = qualById(qid); sec._new.qualId = q ? q.id : ''; sec.rate = q ? +q.price || 0 : 0; sec.qual = q ? q.name : ''; }
 // the student field: a name from the list is that student; a name not in the list is someone new (e.g. a trial class)
 function pickStudent(v) {
@@ -1653,7 +1676,12 @@ function bindInvoice() {
     }
     if (t.dataset.nq) { setNewQual(d.sections[+t.dataset.nq], t.value); return rerenderInvoice(); }
     if (t.dataset.f === 'month') { if (!t.value) return; d.month = t.value; d.issueDate = `${t.value}-${pad(S.settings.issueDay || 1)}`; d.dueDate = `${t.value}-${pad(S.settings.dueDay || 3)}`; d.sections.forEach(s => { s.carry = balanceBefore(s.courseId, d.month); }); return rerenderInvoice(); }
-    if (t.dataset.f) { d[t.dataset.f] = t.value; return; }
+    if (t.dataset.f) { const k = t.dataset.f; if (['billName', 'billYear'].includes(k) && !t.value.trim()) delete d[k]; else d[k] = k === 'number' ? t.value.trim() : t.value; return; }
+    if (t.dataset.t) { // a subject's words on the invoice: subject, teacher, level, the booked-hours line
+      const [si, k] = t.dataset.t.split('.'), sec = d.sections[+si];
+      if (k === 'planLabel' && !t.value.trim()) delete sec.planLabel; else sec[k] = t.value;
+      return rerenderInvoice();
+    }
     if (t.dataset.s) {
       const [si, k] = t.dataset.s.split('.'), sec = d.sections[+si];
       if ((k === 'prevCredits' || k === 'prevPaid') && t.value.trim() === '') delete sec[k]; // empty: worked out again
@@ -1701,6 +1729,7 @@ async function saveInvoice() {
   if (ED.id && !ED.conflictOk) { const cur = S.invoices.find(i => i.id === ED.id); if (changedSince(cur, ED.baseAt)) { ED.conflictOk = true; return toast(conflictText(cur), 10000); } }
   if (!ED.id && S.invoices.some(i => i.studentId === d.studentId && i.month === d.month)) return toast('นักเรียนคนนี้มีบิลเดือนนี้แล้ว เปิดบิลเดิมเพื่อแก้ไข');
   d.payments = (d.payments || []).filter(p => +p.amount);
+  if (d.number && S.invoices.some(i => i.id !== ED.id && i.number === d.number)) return toast(`เลขที่บิล ${d.number} ซ้ำกับบิลอื่น`);
   if (!d.number) d.number = nextNo(S.settings.invoicePrefix || 'INV', d.month, S.invoices.map(i => i.number));
   if (d.payments.length && !d.receiptNo) d.receiptNo = nextNo(S.settings.receiptPrefix || 'RC', d.month, S.invoices.map(i => i.receiptNo));
   if (d.payments.length && d.status === 'draft') d.status = 'sent';
@@ -2220,6 +2249,27 @@ const byTime = (a, b) => `${a.date} ${a.start || ''}`.localeCompare(`${b.date} $
 const hn = h => (h < -0.0001 ? '-' : '') + en(Math.abs(r2(+h || 0))); // 4.5 · -2 · -0.5
 const bt = n => signed(Math.round(+n || 0));
 const classDesc = x => `${esc(enDay(x.date))}${x.start ? ` (${esc(x.start)}-${esc(x.end || '')})` : ''}`;
+// last month's bill for the same subject: its booked days, when that month's timetable was not imported
+function prevBillClasses(inv, sec) {
+  const pm = shiftMonth(inv.month, -1);
+  for (const b of S.invoices) if (b.month === pm && b.studentId === inv.studentId) { const s = (b.sections || []).find(x => x.courseId === sec.courseId); if (s && (s.classes || []).length) return s.classes; }
+  return [];
+}
+// "18, 23, 25, 28, 30 Dec" and "Fri 18 Dec 13:00–14:00; Wed 23 Dec 15:00–16:00", as the class planner writes them
+const monShort = iso => toDate(iso).toLocaleDateString('en-GB', { month: 'short' });
+function classDatesText(list) {
+  const groups = [];
+  for (const c of list) { const k = c.date.slice(0, 7), g = groups[groups.length - 1]; if (g && g.k === k) g.days.push(+c.date.slice(8)); else groups.push({ k, days: [+c.date.slice(8)], mon: monShort(c.date) }); }
+  return groups.map(g => `${uniq(g.days).join(', ')} ${g.mon}`).join('; ');
+}
+const oddStatus = c => ['cancelled', 'late_cancel', 'moved', 'other'].includes(c.status);
+const classTimesText = list => list.map(c => `${toDate(c.date).toLocaleDateString('en-GB', { weekday: 'short' })} ${+c.date.slice(8)} ${monShort(c.date)}${c.start ? ` ${c.start}–${c.end}` : ''}${oddStatus(c) ? ` (${classLabel(c)})` : ''}`).join('; ');
+function datesKV(list, text, cls = 'plan') {
+  if (!list.length && !text) return '';
+  return `<table class="d-kv ${cls}"><colgroup><col style="width:24%"><col></colgroup><tbody>${list.length
+    ? `<tr><th>Class dates</th><td>${esc(classDatesText(list))}</td></tr><tr><th>Class dates and times</th><td>${classTimesText(list).split('; ').map(x => x.replace(/^([^(]*)/, m => esc(m))).join('; ')}</td></tr>`
+    : `<tr><th>Class dates</th><td>${esc(text)}</td></tr>`}</tbody></table>`;
+}
 // last month's classes for one course, from the timetable file imported for that month
 function lastMonthClasses(inv, sec) {
   const pmKey = shiftMonth(inv.month, -1), u = S.usage.find(x => (x.month || x.id) === pmKey), ur = u && u.rows ? u.rows[sec.courseId] : null;
@@ -2228,7 +2278,7 @@ function lastMonthClasses(inv, sec) {
 }
 // what last month looked like for this subject: {month, rate, credits (hours), rows, usedHrs, usedAmt, opening, payment, balance}
 function lastMonthStatement(inv, sec) {
-  const rows = [], addClass = (x, rate) => rows.push(chargedClass(x)
+  const rows = [], cls = [], addClass = (x, rate) => cls.push(x) && rows.push(chargedClass(x)
     ? { desc: classDesc(x), status: classLabel(x), hrs: -(+x.hours || 0), rate, amt: -(+x.hours || 0) * rate, dated: !!x.date }
     : { desc: classDesc(x), status: classLabel(x), hrs: null, rate, amt: null, free: true, dated: !!x.date });
   const addTotals = (u, rate) => { // the month's timetable totals only (summary file, no dates)
@@ -2242,17 +2292,18 @@ function lastMonthStatement(inv, sec) {
   // last month's classes or payment are changed there
   const done = (month, rate, credits, opening, dated, basePay) => {
     const pay0 = basePay(Math.round(-sum(rows, r => r.amt || 0)));
-    if (own) { rows.length = 0; [...own].sort(byTime).forEach(x => addClass(x, rate)); dated = own.length > 0; }
+    if (own) { rows.length = 0; cls.length = 0; [...own].sort(byTime).forEach(x => addClass(x, rate)); dated = own.length > 0; }
     const usedHrs = r2(-sum(rows, r => r.hrs || 0)), usedAmt = Math.round(-sum(rows, r => r.amt || 0));
     const cr = sec.prevCredits !== undefined ? +sec.prevCredits : credits(usedHrs), payment = sec.prevPaid !== undefined ? Math.round(+sec.prevPaid) : pay0;
-    return { month, rate, credits: r2(cr), rows, usedHrs, usedAmt, opening, payment, balance: c, auto: opening + payment - usedAmt, dated };
+    return { month, rate, credits: r2(cr), rows, classes: cls, usedHrs, usedAmt, opening, payment, balance: c, auto: opening + payment - usedAmt, dated };
   };
   if (fromTimetable(inv) || !sec.courseId) { // the bill's file gives the hours left; last month's classes come from that month's timetable
     const { ur, list } = sec.courseId ? lastMonthClasses(inv, sec) : { ur: null, list: [] }, rate = +sec.rate || 0;
-    if (!ur && c <= 0 && !own && sec.prevCredits === undefined) return null;
-    if (ur) { if (list.length) list.forEach(x => addClass(x, rate)); else addTotals(ur, rate); }
+    const src = ur ? list : [...prevBillClasses(inv, sec)].sort(byTime);
+    if (!ur && !src.length && c <= 0 && !own && sec.prevCredits === undefined) return null;
+    if (ur && !list.length) addTotals(ur, rate); else src.forEach(x => addClass(x, rate));
     const left = secCreditHours(sec) || (c > 0 && rate ? r2(c / rate) : 0);
-    return done(pmKey, rate, used => used + left, 0, list.length > 0, used => Math.round(sec.creditHours !== undefined ? +sec.creditHours * rate : c) + used);
+    return done(pmKey, rate, used => used + left, 0, src.length > 0, used => Math.round(sec.creditHours !== undefined ? +sec.creditHours * rate : c) + used);
   }
   const prev = (ledgers()[sec.courseId] || []).filter(x => x.month < inv.month).pop();
   if (!prev) return own || c || sec.prevCredits !== undefined ? done(pmKey, +sec.rate || 0, used => used, 0, false, used => c + used) : null;
@@ -2281,19 +2332,18 @@ function actualHTML(inv, sec) {
     ${st.opening ? `<tr><td colspan="4">Balance brought forward from ${esc(enMonth(shiftMonth(st.month, -1)))}</td><td class="n">${bt(st.opening)}</td></tr>` : ''}
     <tr><td colspan="4">${esc(pm)} payment</td><td class="n">${bt(st.payment)}</td></tr>
     <tr class="bcf"><td colspan="4">${esc(pm)} Tuition Statement &amp; Balance Carry Forward</td><td class="n">${bt(st.balance)}</td></tr></tfoot></table>
+  ${st.classes.some(attended) ? `<table class="d-kv act"><colgroup><col style="width:24%"><col></colgroup><tbody><tr><th>Class dates completed</th><td>${esc(classDatesText(st.classes.filter(attended)))}</td></tr></tbody></table>` : ''}
 `;
 }
 function planHTML(inv, sec) {
   const mine = (sec.classes || []).filter(c => c.planned), fromFile = !mine.length && sec.courseId ? (usageOf(sec.courseId, inv.month)?.list || []) : [];
   const planned = [...(mine.length ? mine : fromFile)].sort(byTime);
-  const rest = r2((+sec.plannedHours || 0) - sum(planned, c => +c.hours || 0));
-  const odd = c => ['cancelled', 'late_cancel', 'moved', 'other'].includes(c.status) ? ` · ${classLabel(c)}` : '';
-  const rows = planned.map(c => `<tr><td>${classDesc(c)}${odd(c)}</td><td class="n">${hn(c.hours)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(c.hours * sec.rate)}</td></tr>`);
-  if (rest > 0.001) rows.push(`<tr><td>${planned.length ? 'Other booked hours' : 'Booked hours'} (schedule to be confirmed)</td><td class="n">${hn(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(rest * sec.rate)}</td></tr>`);
-  if (rest < -0.001) rows.push(`<tr><td>Adjustment to booked hours</td><td class="n">${hn(rest)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(rest * sec.rate)}</td></tr>`);
+  const label = sec.planLabel ? esc(sec.planLabel) : planned.length ? 'Booked hours' : 'Booked hours (schedule to be confirmed)';
   return `<div class="d-cap plan">Planned Classes – ${esc(enMonth(inv.month))}</div>
-  <table class="d-t sm plan">${PLAN_COLS}<thead><tr><th>Description</th><th class="n">Hr.</th><th class="n">Unit price</th><th class="n">Total price</th></tr></thead><tbody>${rows.join('')}</tbody>
+  <table class="d-t sm plan">${PLAN_COLS}<thead><tr><th>Description</th><th class="n">Hr.</th><th class="n">Unit price</th><th class="n">Total price</th></tr></thead>
+  <tbody><tr><td>${label}</td><td class="n">${hn(sec.plannedHours)}</td><td class="n">${en(sec.rate)}</td><td class="n">${bt(secSub(sec))}</td></tr></tbody>
   <tfoot><tr><td>Total hr.</td><td class="n">${hn(sec.plannedHours)}</td><td class="n">Subtotal</td><td class="n">${bt(secSub(sec))}</td></tr></tfoot></table>
+  ${datesKV(planned, sec.classText)}
 `;
 }
 // Notes are left for the admin to write per invoice: only the invoice's own note is printed (no automatic lines)
@@ -2314,7 +2364,8 @@ function totalsHTML(inv) {
 }
 function partiesBlock(inv) {
   const s = studentById(inv.studentId) || {}, acc = accountById(inv.payToAccountId);
-  return `<div class="d-parties"><div class="d-box"><div class="lbl">Invoice for</div><b>${esc(s.name || '')}</b>${s.year ? `<div>${esc(yearEn(s.year))}</div>` : ''}${s.school ? `<div>${esc(s.school)}</div>` : ''}</div>
+  const yr = inv.billYear !== undefined ? inv.billYear : s.year ? yearEn(s.year) : ''; // the bill's own words when changed on it
+  return `<div class="d-parties"><div class="d-box"><div class="lbl">Invoice for</div><b>${esc(inv.billName || s.name || '')}</b>${yr ? `<div>${esc(yr)}</div>` : ''}${s.school ? `<div>${esc(s.school)}</div>` : ''}</div>
     <div class="d-box"><div class="lbl">Payable to</div>${acc ? `<b>${esc(acc.accountName || '')}</b><div>${esc(BANK_LABEL[acc.bank] || acc.bank || '')}</div><div>${esc(acc.accountNo || '')}</div>` : '<b>–</b>'}</div></div>`;
 }
 function invoiceDoc(inv) {
@@ -2843,7 +2894,34 @@ const PL_HEAD = {
   cancelled: /^cancel+ed\s*(in\s*time|with\s*notice)/, pending: /^hours?\s*not\s*(yet\s*)?completed/, booked: /^hours?\s*booked/,
   // used by bills from the timetable (billsfile.js)
   price: /^(price|rate)\s*(per\s*hour|\/\s*h)|^ราคา(ต่อ)?\s*ชม/, credit: /^credit\s*from\s*(the\s*)?previous/, amount: /^amount\s*paid/, paidHours: /^hours?\s*paid\s*for/,
+  // the booked days, written out: "18, 23, 25 Dec" and "Fri 18 Dec 13:00–14:00; Wed 23 Dec 15:00–16:00"
+  classDates: /^(class\s*dates?|dates?\s*booked|booked\s*dates?|วันที่เรียน|วันเรียน)$/, classTimes: /^(class\s*dates?\s*(and|&)\s*times?|dates?\s*(and|&)\s*times?|วัน\s*เวลา\s*เรียน|วันและเวลาเรียน)$/,
 };
+const PL_MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const plSpan = (a, b) => { const m = s => +s.slice(0, 2) * 60 + +s.slice(3, 5); let x = m(b) - m(a); if (x <= 0) x += 24 * 60; return r2(x / 60); };
+// the booked classes from those columns: dates with times when given; days only share the booked hours evenly
+function plClassList(timesText, datesText, month, booked) {
+  const [Y, M] = month.split('-').map(Number), out = [];
+  const yearFor = mo => [Y - 1, Y, Y + 1].sort((a, b) => Math.abs(a * 12 + mo - Y * 12 - M) - Math.abs(b * 12 + mo - Y * 12 - M))[0];
+  const re = /(\d{1,2})\s*([A-Za-z]{3,9})\.?,?\s*(\d{4})?[,\s]+(\d{1,2})[:.](\d{2})\s*(?:[-–—]|to)\s*(\d{1,2})[:.](\d{2})/g;
+  let m;
+  while ((m = re.exec(String(timesText || '')))) {
+    const mo = PL_MON[m[2].slice(0, 3).toLowerCase()]; if (!mo) continue;
+    const start = `${pad(m[4])}:${m[5]}`, end = `${pad(m[6])}:${m[7]}`;
+    out.push({ date: `${m[3] || yearFor(mo)}-${pad(mo)}-${pad(m[1])}`, start, end, hours: plSpan(start, end), status: 'scheduled', note: '' });
+  }
+  if (!out.length && String(datesText || '').trim()) {
+    const days = [];
+    for (const part of String(datesText).split(';')) {
+      const w = part.match(/[A-Za-z]{3,9}/), mo = w ? PL_MON[w[0].slice(0, 3).toLowerCase()] : M;
+      if (!mo) continue;
+      for (const d of part.replace(/\b\d{4}\b/g, '').match(/\b\d{1,2}\b/g) || []) days.push(`${yearFor(mo)}-${pad(mo)}-${pad(d)}`);
+    }
+    const each = days.length ? r2((+booked || 0) / days.length) : 0;
+    days.forEach(date => out.push({ date, start: '', end: '', hours: each, status: 'scheduled', note: '' }));
+  }
+  return out.sort((a, b) => `${a.date} ${a.start}`.localeCompare(`${b.date} ${b.start}`));
+}
 const plNum = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(n) ? n : 0; };
 // "Alex (Al)", "Ben Y11", "Cara G10" -> the name itself
 const plKey = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').trim().replace(/\s+(?:y|yr|year|g|grade)\s*\.?\s*\d{1,2}$/, '').replace(/[^a-z0-9฀-๿]/g, '');
@@ -2933,6 +3011,10 @@ function parsePlanner(grid) {
     x.booked = col.booked !== undefined ? plNum(get(r, 'booked')) : r4(x.taught + x.late + x.pending + x.cancelled);
     x.sid ||= 'name:' + plKey(x.name) + (x.year ? '_' + x.year : '');
     x.used = r4(x.taught + x.late + x.pending);
+    if (col.classTimes !== undefined || col.classDates !== undefined) {
+      x.timeText = String(get(r, 'classTimes')).trim(); x.dateText = String(get(r, 'classDates')).trim();
+      const list = plClassList(x.timeText, x.dateText, month, x.booked); if (list.length) x.list = list;
+    }
     rows.push(x);
   });
   if (!rows.length) return { error: noMonth.length ? `อ่านเดือนในคอลัมน์ Month ไม่ได้ (เช่น “${noMonth[0]}”) ใช้รูปแบบ 2026-12, Dec 2026 หรือ ธ.ค. 2569` : 'ไม่พบแถวข้อมูลในไฟล์' };
@@ -3669,6 +3751,7 @@ async function blRun() {
     const creditH = Math.min(+r.creditH || 0, r.booked); // credit beyond this month's hours stays with the timetable
     const sec = { courseId: cid, subject: course.subject || r.subject, teacherId: course.teacherId, qual: qualName(course), rate, plannedHours: r.booked, carry: Math.round(creditH * rate), creditHours: creditH,
       classes: (r.list || []).map(c => ({ date: c.date, start: c.start, end: c.end, hours: c.hours, status: c.status, note: c.note || '', planned: true })) };
+    if (!(r.list || []).length && (r.timeText || r.dateText)) sec.classText = r.timeText || r.dateText; // the file's words when they could not be read as dates
     const b = (bills[sid + '|' + r.month] ||= { sid, month: r.month, secs: [], fileAmount: 0, name: r.name });
     b.secs.push(sec); b.fileAmount = r2(b.fileAmount + (r.amount !== null && r.amount !== undefined ? r.amount : sec.plannedHours * rate - sec.carry));
   }

@@ -73,6 +73,7 @@ function newSecHTML(sec, si) {
     <h3><span>${esc(secLabel(sec))} <span class="tag">วิชาใหม่</span></span><span class="toolbar"><label class="small" style="display:flex;align-items:center;gap:6px">Qualification ${qualSelect(`data-nq="${si}" style="width:auto"`, board, sec._new.qualId)}</label>
       ${rateInput(sec, si)}<button class="btn ghost sm" data-act="sec-del" data-i="${si}">เอาออก</button></span></h3>
     ${sec._new.qualId || sec.rate ? '' : '<div class="warn-t small">เลือก Qualification หรือใส่ราคาต่อชั่วโมง</div>'}
+    ${secWordsHTML(sec, si)}
     <div class="sub-h">เดือนนี้ (${esc(thMonthLong(ED.d.month))}) · Planned Classes</div>
     ${classesHTML(sec, si)}
   </div>`;
@@ -105,6 +106,7 @@ function autoClasses(d) {
 function prevSourceClasses(d, sec) {
   const pm = shiftMonth(d.month, -1), u = sec.courseId ? usageOf(sec.courseId, pm) : null;
   if (u) return JSON.parse(JSON.stringify(u.list || []));
+  if (sec.courseId && prevBillClasses(d, sec).length) return JSON.parse(JSON.stringify(prevBillClasses(d, sec))); // last month's bill, sent or not
   const prev = sec.courseId ? (ledgers()[sec.courseId] || []).find(x => x.month === pm) : null;
   return prev ? JSON.parse(JSON.stringify(prev.items.flatMap(({ sec: ps }) => ps.classes || []))) : [];
 }
@@ -122,7 +124,12 @@ function invoiceHTML() {
       <label class="f">Submitted on<input class="input" type="date" data-f="issueDate" value="${esc(d.issueDate || '')}"></label>
       <label class="f">Due date<input class="input" type="date" data-f="dueDate" value="${esc(d.dueDate || '')}"></label></div>
       ${s ? `<div class="muted small">${esc([yearEn(s.year), BOARDS[stuBoard(s)], s.school].filter(Boolean).join(' · '))}${s.parentName ? ' · ผู้ปกครอง ' + esc(s.parentName) : ''}</div>` : ED.newStu ? newStudentHTML() : `<div class="muted small">${ED.stuAmb ? `<span class="warn-t">มีนักเรียนชื่อ ${esc(ED.stuAmb)} หลายคน เลือกจากรายชื่อ</span> · ` : ''}เลือกนักเรียนแล้วระบบจะดึงวิชาที่เรียนอยู่ พร้อมเครดิตหรือยอดค้างจากเดือนก่อนมาให้ · ชื่อที่ไม่มีในรายชื่อ (เช่น มาทดลองเรียน) พิมพ์ได้เลย</div>`}
+      ${s || ED.newStu || ED.id ? `<div class="grid3 bill-words">
+        <label class="f">เลขที่บิล (Invoice #)<input class="input" data-f="number" value="${esc(d.number || '')}" placeholder="ออกให้เองตอนบันทึก"></label>
+        <label class="f">ชื่อบนบิล (Invoice for)<input class="input" data-f="billName" value="${esc(d.billName || '')}" placeholder="${esc(s ? s.name : ED.newStu ? ED.newStu.name : '')}"></label>
+        <label class="f">Year / Grade บนบิล<input class="input" data-f="billYear" value="${esc(d.billYear || '')}" placeholder="${esc(s ? yearEn(s.year) : ED.newStu ? yearEn(ED.newStu.year) : '')}"></label></div>` : ''}
     </div>
+    <datalist id="subj-dl">${subjectChoices().map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist>
     ${d.sections.map((sec, si) => sectionHTML(sec, si)).join('')}
     ${s || ED.newStu ? newSubjectHTML() : ''}
     ${s ? `<div class="toolbar">${others.length ? `<select class="input" id="add-course" style="width:auto">${others.map(c => opt(c.id, `${c.subject} · ${tName(c.teacherId)}`)).join('')}</select><button class="btn sm" data-act="sec-add">${I.plus}เพิ่มวิชานี้ในบิล</button>` : ''}<button class="btn ghost sm" data-act="student-edit" data-id="${esc(s.id)}">จัดการวิชาของนักเรียน</button></div>` : ''}
@@ -166,6 +173,7 @@ function sectionHTML(sec, si) {
   if (sec._new) return newSecHTML(sec, si);
   return `<div class="sect">
     <h3><span>${esc(secLabel(sec))}${q ? ` <span class="tag">${esc(q)}</span>` : ''}</span><span class="toolbar">${priceHint}${rateInput(sec, si)}<button class="btn ghost sm" data-act="sec-del" data-i="${si}">เอาออก</button></span></h3>
+    ${secWordsHTML(sec, si)}
     ${prevHTML(sec, si, drift ? live : null)}
     ${usageLine(sec, si)}
     <div class="sub-h">เดือนนี้ (${esc(thMonthLong(d.month))}) · Planned Classes</div>
@@ -174,7 +182,7 @@ function sectionHTML(sec, si) {
 }
 function classesHTML(sec, si) {
   const pc = plannedClassHours(sec);
-  return `<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่</th><th>เริ่ม</th><th>เลิก</th><th style="width:80px">ชม.</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
+  return `${sec.classText && !(sec.classes || []).length ? `<div class="muted small">วันเรียนตามไฟล์: ${esc(sec.classText)}</div>` : ''}<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่</th><th>เริ่ม</th><th>เลิก</th><th style="width:80px">ชม.</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
     ${(sec.classes || []).map((c, ci) => `<tr${c.planned ? '' : ' class="row-added"'}>
       <td><input class="input" type="date" data-c="${si}.${ci}.date" value="${esc(c.date)}" aria-label="วันที่"></td>
       <td style="width:112px">${timeSelect(`${si}.${ci}.start`, c.start || '', 'เวลาเริ่ม')}</td><td style="width:112px">${timeSelect(`${si}.${ci}.end`, c.end || '', 'เวลาเลิก')}</td>
@@ -219,6 +227,13 @@ function prevHTML(sec, si, live) { // "Actual Classes Conducted – {last month}
 }
 // last month's classes or payment changed: the balance they add up to becomes this bill's carried amount
 function carryFromPrev(sec) { const st = lastMonthStatement(ED.d, sec); if (st) sec.carry = st.auto; }
+function secWordsHTML(sec, si) {
+  return `<div class="grid4 sec-words">
+    <label class="f">วิชาบนบิล<input class="input" list="subj-dl" data-t="${si}.subject" value="${esc(sec.subject || '')}"></label>
+    <label class="f">ครู<select class="input" data-t="${si}.teacherId">${teachersSorted().map(t => opt(t.id, t.name, t.id === sec.teacherId)).join('')}</select></label>
+    <label class="f">ระดับ (LEVEL)<input class="input" data-t="${si}.qual" value="${esc(secQual(sec))}"></label>
+    <label class="f">บรรทัดชั่วโมงที่จอง<input class="input" data-t="${si}.planLabel" value="${esc(sec.planLabel || '')}" placeholder="Booked hours"></label></div>`;
+}
 function setNewQual(sec, qid) { const q = qualById(qid); sec._new.qualId = q ? q.id : ''; sec.rate = q ? +q.price || 0 : 0; sec.qual = q ? q.name : ''; }
 // the student field: a name from the list is that student; a name not in the list is someone new (e.g. a trial class)
 function pickStudent(v) {
@@ -259,7 +274,12 @@ function bindInvoice() {
     }
     if (t.dataset.nq) { setNewQual(d.sections[+t.dataset.nq], t.value); return rerenderInvoice(); }
     if (t.dataset.f === 'month') { if (!t.value) return; d.month = t.value; d.issueDate = `${t.value}-${pad(S.settings.issueDay || 1)}`; d.dueDate = `${t.value}-${pad(S.settings.dueDay || 3)}`; d.sections.forEach(s => { s.carry = balanceBefore(s.courseId, d.month); }); return rerenderInvoice(); }
-    if (t.dataset.f) { d[t.dataset.f] = t.value; return; }
+    if (t.dataset.f) { const k = t.dataset.f; if (['billName', 'billYear'].includes(k) && !t.value.trim()) delete d[k]; else d[k] = k === 'number' ? t.value.trim() : t.value; return; }
+    if (t.dataset.t) { // a subject's words on the invoice: subject, teacher, level, the booked-hours line
+      const [si, k] = t.dataset.t.split('.'), sec = d.sections[+si];
+      if (k === 'planLabel' && !t.value.trim()) delete sec.planLabel; else sec[k] = t.value;
+      return rerenderInvoice();
+    }
     if (t.dataset.s) {
       const [si, k] = t.dataset.s.split('.'), sec = d.sections[+si];
       if ((k === 'prevCredits' || k === 'prevPaid') && t.value.trim() === '') delete sec[k]; // empty: worked out again
@@ -307,6 +327,7 @@ async function saveInvoice() {
   if (ED.id && !ED.conflictOk) { const cur = S.invoices.find(i => i.id === ED.id); if (changedSince(cur, ED.baseAt)) { ED.conflictOk = true; return toast(conflictText(cur), 10000); } }
   if (!ED.id && S.invoices.some(i => i.studentId === d.studentId && i.month === d.month)) return toast('นักเรียนคนนี้มีบิลเดือนนี้แล้ว เปิดบิลเดิมเพื่อแก้ไข');
   d.payments = (d.payments || []).filter(p => +p.amount);
+  if (d.number && S.invoices.some(i => i.id !== ED.id && i.number === d.number)) return toast(`เลขที่บิล ${d.number} ซ้ำกับบิลอื่น`);
   if (!d.number) d.number = nextNo(S.settings.invoicePrefix || 'INV', d.month, S.invoices.map(i => i.number));
   if (d.payments.length && !d.receiptNo) d.receiptNo = nextNo(S.settings.receiptPrefix || 'RC', d.month, S.invoices.map(i => i.receiptNo));
   if (d.payments.length && d.status === 'draft') d.status = 'sent';

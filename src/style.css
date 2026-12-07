@@ -452,3 +452,11 @@ select.tsel{min-width:100px}
 .rate-in input{width:96px}
 @media (max-width:700px){.prev-sum{grid-template-columns:1fr 1fr}}
 .prev-sum .input.ro{display:block;background:transparent;border-color:transparent;padding-left:0;white-space:nowrap;font-weight:600}
+/* invoice: the booked days written out */
+.paper .d-kv{width:100%;border-collapse:collapse;table-layout:fixed;margin:6px 0 2px;font-size:12.5px;line-height:1.45}
+.paper .d-kv th{text-align:left;font-weight:600;color:#1b5b87;padding:5px 10px;vertical-align:top;background:#eef4fa;border-bottom:1px solid #fff}
+.paper .d-kv td{padding:5px 10px;color:#2c3a47;background:#f7fafd;border-bottom:1px solid #fff}
+.paper .d-kv.act th{color:#2e7553;background:#eaf5ee}
+.paper .d-kv.act td{background:#f6fbf8}
+.bill-words,.sec-words{margin-top:10px}
+.sec-words{margin-bottom:4px}

@@ -8,7 +8,34 @@ const PL_HEAD = {
   cancelled: /^cancel+ed\s*(in\s*time|with\s*notice)/, pending: /^hours?\s*not\s*(yet\s*)?completed/, booked: /^hours?\s*booked/,
   // used by bills from the timetable (billsfile.js)
   price: /^(price|rate)\s*(per\s*hour|\/\s*h)|^ราคา(ต่อ)?\s*ชม/, credit: /^credit\s*from\s*(the\s*)?previous/, amount: /^amount\s*paid/, paidHours: /^hours?\s*paid\s*for/,
+  // the booked days, written out: "18, 23, 25 Dec" and "Fri 18 Dec 13:00–14:00; Wed 23 Dec 15:00–16:00"
+  classDates: /^(class\s*dates?|dates?\s*booked|booked\s*dates?|วันที่เรียน|วันเรียน)$/, classTimes: /^(class\s*dates?\s*(and|&)\s*times?|dates?\s*(and|&)\s*times?|วัน\s*เวลา\s*เรียน|วันและเวลาเรียน)$/,
 };
+const PL_MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const plSpan = (a, b) => { const m = s => +s.slice(0, 2) * 60 + +s.slice(3, 5); let x = m(b) - m(a); if (x <= 0) x += 24 * 60; return r2(x / 60); };
+// the booked classes from those columns: dates with times when given; days only share the booked hours evenly
+function plClassList(timesText, datesText, month, booked) {
+  const [Y, M] = month.split('-').map(Number), out = [];
+  const yearFor = mo => [Y - 1, Y, Y + 1].sort((a, b) => Math.abs(a * 12 + mo - Y * 12 - M) - Math.abs(b * 12 + mo - Y * 12 - M))[0];
+  const re = /(\d{1,2})\s*([A-Za-z]{3,9})\.?,?\s*(\d{4})?[,\s]+(\d{1,2})[:.](\d{2})\s*(?:[-–—]|to)\s*(\d{1,2})[:.](\d{2})/g;
+  let m;
+  while ((m = re.exec(String(timesText || '')))) {
+    const mo = PL_MON[m[2].slice(0, 3).toLowerCase()]; if (!mo) continue;
+    const start = `${pad(m[4])}:${m[5]}`, end = `${pad(m[6])}:${m[7]}`;
+    out.push({ date: `${m[3] || yearFor(mo)}-${pad(mo)}-${pad(m[1])}`, start, end, hours: plSpan(start, end), status: 'scheduled', note: '' });
+  }
+  if (!out.length && String(datesText || '').trim()) {
+    const days = [];
+    for (const part of String(datesText).split(';')) {
+      const w = part.match(/[A-Za-z]{3,9}/), mo = w ? PL_MON[w[0].slice(0, 3).toLowerCase()] : M;
+      if (!mo) continue;
+      for (const d of part.replace(/\b\d{4}\b/g, '').match(/\b\d{1,2}\b/g) || []) days.push(`${yearFor(mo)}-${pad(mo)}-${pad(d)}`);
+    }
+    const each = days.length ? r2((+booked || 0) / days.length) : 0;
+    days.forEach(date => out.push({ date, start: '', end: '', hours: each, status: 'scheduled', note: '' }));
+  }
+  return out.sort((a, b) => `${a.date} ${a.start}`.localeCompare(`${b.date} ${b.start}`));
+}
 const plNum = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(n) ? n : 0; };
 // "Alex (Al)", "Ben Y11", "Cara G10" -> the name itself
 const plKey = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').trim().replace(/\s+(?:y|yr|year|g|grade)\s*\.?\s*\d{1,2}$/, '').replace(/[^a-z0-9฀-๿]/g, '');
@@ -98,6 +125,10 @@ function parsePlanner(grid) {
     x.booked = col.booked !== undefined ? plNum(get(r, 'booked')) : r4(x.taught + x.late + x.pending + x.cancelled);
     x.sid ||= 'name:' + plKey(x.name) + (x.year ? '_' + x.year : '');
     x.used = r4(x.taught + x.late + x.pending);
+    if (col.classTimes !== undefined || col.classDates !== undefined) {
+      x.timeText = String(get(r, 'classTimes')).trim(); x.dateText = String(get(r, 'classDates')).trim();
+      const list = plClassList(x.timeText, x.dateText, month, x.booked); if (list.length) x.list = list;
+    }
     rows.push(x);
   });
   if (!rows.length) return { error: noMonth.length ? `อ่านเดือนในคอลัมน์ Month ไม่ได้ (เช่น “${noMonth[0]}”) ใช้รูปแบบ 2026-12, Dec 2026 หรือ ธ.ค. 2569` : 'ไม่พบแถวข้อมูลในไฟล์' };
