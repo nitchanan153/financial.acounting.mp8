@@ -448,6 +448,10 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .paper .d-tot .tr{display:flex;justify-content:space-between;gap:12px;padding:2px 0}
 .paper .d-tot .tr span:last-child{white-space:nowrap;text-align:right}
 .paper .d-tot .tr.gt{border-top:2.5px solid #16202a;margin-top:6px;padding-top:8px;font-size:20px;font-weight:700;color:#1b5b87}
+/* bill by hand: someone new, subjects, class times */
+.new-stu{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;margin-top:10px;background:var(--surface-2);display:flex;flex-direction:column;gap:8px}
+.add-subj .grid4{align-items:end}
+select.tsel{min-width:100px}
 
 </style>
 </head>
@@ -1409,11 +1413,56 @@ function newSection(course, month) {
 function applyDraftPrices(d) { // a draft charges each course's current qualification price
   d.sections.forEach(x => { const c = courseById(x.courseId), q = c && courseQual(c); if (q) { x.rate = +q.price || 0; x.qual = q.name; } });
 }
+/* A bill by hand (บิลใหม่): the student can be typed in (someone new, e.g. a trial class): board, year and qualification
+   are chosen for them, subjects come from the class planner's list, and classes are picked by date, start and end. The
+   student and the new subjects are added to the app when the bill is saved. */
+const SUBJECT_LIST = ['Mathematics', 'Additional Mathematics', 'Further Mathematics', 'Physics', 'Chemistry', 'Biology', 'Combined Science', 'Science', 'English Language', 'English Literature', 'English as a Second Language', 'Economics', 'Business', 'Accounting', 'Computer Science', 'Psychology', 'Geography', 'History', 'Thai', 'Chinese'];
+const subjectChoices = () => uniq(SUBJECT_LIST.concat((S.settings.subjects || []).filter(x => !SUBJECT_LIST.some(y => sameSubj(x, y)))));
+const appSubject = name => (S.settings.subjects || []).find(x => sameSubj(x, name)) || name; // "Mathematics" is the school's "Maths"
+const stuPick = x => `${x.name} · ${yearEn(x.year)}`;
+const DAY_TIMES = (() => { const a = []; for (let m = 0; m <= 24 * 60; m += 15) a.push(`${pad(Math.floor(m / 60))}:${pad(m % 60)}`); return a; })();
+const timeSelect = (key, v, label) => `<select class="input tsel" data-c="${key}" aria-label="${label}"><option value="">--:--</option>${uniq(DAY_TIMES.concat(v ? [v] : [])).sort().map(t => opt(t, t, t === v)).join('')}</select>`;
+const spanHours = (a, b) => { if (!a || !b) return 0; const m = s => +s.slice(0, 2) * 60 + +s.slice(3, 5); let x = m(b) - m(a); if (x <= 0) x += 24 * 60; return r2(x / 60); };
+function qualOptLabel(q, board) { // "IGCSE (Year 9–11)", as the class planner shows it
+  if (/\(/.test(q.name)) return q.name;
+  const ys = (q.years || []).map(y => +String(y).replace(/\D/g, '')).filter(n => n > 0).sort((a, b) => a - b);
+  if (!ys.length) return q.name;
+  return `${q.name} (${board === 'US' ? 'Grade' : 'Year'} ${ys[0]}${ys.length > 1 ? '–' + ys[ys.length - 1] : ''})`;
+}
+const qualSelect = (attr, board, sel) => `<select class="input" ${attr}><option value="">Not set</option>${(pricing()[board] || []).map(q => opt(q.id, qualOptLabel(q, board), q.id === sel)).join('')}</select>`;
+const edBoard = () => ED.newStu ? ED.newStu.board : stuBoard(studentById(ED.d.studentId) || {});
+function newSubjectHTML() { // add a subject the student has no course for yet
+  const board = edBoard(), stu = ED.newStu || studentById(ED.d.studentId), a = ED.add ||= { subject: '', teacherId: '', qualId: inferQualId(stu) };
+  return `<div class="sect add-subj"><h3><span>เพิ่มวิชา${ED.newStu ? '' : 'ใหม่'}</span></h3><div class="grid4">
+    <label class="f">Subject<select class="input" data-add="subject"><option value="">Choose a subject</option>${subjectChoices().map(x => opt(x, x, x === a.subject)).join('')}</select></label>
+    <label class="f">ครู<select class="input" data-add="teacherId"><option value="">— เลือกครู —</option>${teachersSorted().map(t => opt(t.id, `${t.name}${t.subject ? ' · ' + t.subject : ''}`, t.id === a.teacherId)).join('')}</select></label>
+    <label class="f">Qualification${qualSelect('data-add="qualId"', board, a.qualId)}</label>
+    <div class="f" style="justify-content:flex-end"><button class="btn" data-act="sec-new">${I.plus}เพิ่มวิชานี้ในบิล</button></div></div></div>`;
+}
+function newStudentHTML() {
+  const n = ED.newStu, years = BOARD_YEARS[n.board] || [];
+  return `<div class="new-stu"><div class="small"><b>นักเรียนใหม่ / ทดลองเรียน: ${esc(n.name)}</b> <span class="muted">· เพิ่มในรายชื่อนักเรียนเมื่อบันทึกบิล</span></div>
+    <div class="grid4"><label class="f">Exam board<select class="input" data-ns="board">${Object.entries(BOARDS).map(([k, l]) => opt(k, l, k === n.board)).join('')}</select></label>
+      <label class="f">${n.board === 'US' ? 'Grade' : 'Year'}<select class="input" data-ns="year">${years.map(y => opt(y, yearEn(y), y === n.year)).join('')}</select></label>
+      <label class="f">Qualification${qualSelect('data-ns="qualId"', n.board, n.qualId)}</label>
+      <label class="f">ผู้ปกครอง / เบอร์โทร (ไม่บังคับ)<input class="input" data-ns="parentName" value="${esc(n.parentName || '')}"></label></div></div>`;
+}
+// a subject added here that the student has no course for: the course is made when the bill is saved
+function newSecHTML(sec, si) {
+  const board = edBoard();
+  return `<div class="sect">
+    <h3><span>${esc(secLabel(sec))} <span class="tag">วิชาใหม่</span></span><span class="toolbar"><label class="small" style="display:flex;align-items:center;gap:6px">Qualification ${qualSelect(`data-nq="${si}" style="width:auto"`, board, sec._new.qualId)}</label>
+      <span class="small">บาท/ชม. <b>${fmt(sec.rate)}</b></span><button class="btn ghost sm" data-act="sec-del" data-i="${si}">เอาออก</button></span></h3>
+    ${sec._new.qualId ? '' : '<div class="warn-t small">เลือก Qualification เพื่อให้มีราคาต่อชั่วโมง</div>'}
+    ${classesHTML(sec, si)}
+  </div>`;
+}
 function invoiceEditor(id, month, studentId) {
   const src = id ? S.invoices.find(i => i.id === id) : null;
   const m = src ? src.month : (month || nextBillingMonth());
   const d = src ? JSON.parse(JSON.stringify(src)) : { studentId: studentId || '', month: m, issueDate: `${m}-${pad(S.settings.issueDay || 1)}`, dueDate: `${m}-${pad(S.settings.dueDay || 3)}`, sections: [], extras: [], payToAccountId: '', status: 'draft', payments: [], checks: { admin: false }, note: '' };
-  ED = { kind: 'invoice', id: src ? src.id : null, d, wasDraft: !src || src.status === 'draft', baseAt: (src && src.editedAt) || '' };
+  ED = { kind: 'invoice', id: src ? src.id : null, d, wasDraft: !src || src.status === 'draft', baseAt: (src && src.editedAt) || '', newStu: null, add: null };
+  ED.stuText = d.studentId && studentById(d.studentId) ? stuPick(studentById(d.studentId)) : '';
   if (ED.wasDraft && !fromTimetable(d)) applyDraftPrices(d);
   if (!src && d.studentId) fillSections();
   openModal(invoiceHTML(), 'wide'); bindInvoice();
@@ -1425,19 +1474,20 @@ function fillSections() {
 function syncPlanned(sec) { if (ED.wasDraft && (sec.classes || []).some(c => c.planned)) sec.plannedHours = r2(plannedClassHours(sec)); }
 function invoiceHTML() {
   const d = ED.d, s = studentById(d.studentId);
-  const stuOpts = yearsSorted(S.students.map(x => x.year)).reverse().map(y => `<optgroup label="${esc(y)}">${S.students.filter(x => x.year === y).sort((a, b) => a.name.localeCompare(b.name)).map(x => opt(x.id, stuLabel(x), x.id === d.studentId)).join('')}</optgroup>`).join('');
+  const stuOpts = [...S.students].filter(x => x.active !== false).sort((a, b) => a.name.localeCompare(b.name)).map(x => `<option value="${esc(stuPick(x))}"></option>`).join('');
   const others = s ? coursesOf(s.id).filter(c => !d.sections.some(x => x.courseId === c.id)) : [];
   const total = invTotal(d), paid = invPaid(d);
   return `${modalHead(ED.id ? `บิล ${esc(d.number)} · ${esc(thMonthLong(d.month))}` : `บิลใหม่ · ${esc(thMonthLong(d.month))}`, d.source ? esc(d.source) : '')}
   <div class="modal-b">
     <div class="sect"><div class="grid4">
-      <label class="f">นักเรียน<select class="input" data-f="studentId" ${ED.id ? 'disabled' : ''}><option value="">— เลือก —</option>${stuOpts}</select></label>
+      <label class="f">นักเรียน<input class="input" list="stu-dl" data-f="stuText" value="${esc(ED.id && s ? stuPick(s) : ED.stuText || '')}" placeholder="พิมพ์ชื่อ หรือเลือกจากรายชื่อ" autocomplete="off" ${ED.id ? 'disabled' : ''}><datalist id="stu-dl">${stuOpts}</datalist></label>
       <label class="f">บิลของเดือน<input class="input" type="month" data-f="month" value="${esc(d.month)}" ${ED.id ? 'disabled' : ''}></label>
       <label class="f">Submitted on<input class="input" type="date" data-f="issueDate" value="${esc(d.issueDate || '')}"></label>
       <label class="f">Due date<input class="input" type="date" data-f="dueDate" value="${esc(d.dueDate || '')}"></label></div>
-      ${s ? `<div class="muted small">${esc([yearEn(s.year), BOARDS[stuBoard(s)], s.school].filter(Boolean).join(' · '))}${s.parentName ? ' · ผู้ปกครอง ' + esc(s.parentName) : ''}</div>` : '<div class="muted small">เลือกนักเรียนแล้วระบบจะดึงวิชาที่เรียนอยู่ พร้อมเครดิตหรือยอดค้างจากเดือนก่อนมาให้</div>'}
+      ${s ? `<div class="muted small">${esc([yearEn(s.year), BOARDS[stuBoard(s)], s.school].filter(Boolean).join(' · '))}${s.parentName ? ' · ผู้ปกครอง ' + esc(s.parentName) : ''}</div>` : ED.newStu ? newStudentHTML() : `<div class="muted small">${ED.stuAmb ? `<span class="warn-t">มีนักเรียนชื่อ ${esc(ED.stuAmb)} หลายคน เลือกจากรายชื่อ</span> · ` : ''}เลือกนักเรียนแล้วระบบจะดึงวิชาที่เรียนอยู่ พร้อมเครดิตหรือยอดค้างจากเดือนก่อนมาให้ · ชื่อที่ไม่มีในรายชื่อ (เช่น มาทดลองเรียน) พิมพ์ได้เลย</div>`}
     </div>
     ${d.sections.map((sec, si) => sectionHTML(sec, si)).join('')}
+    ${s || ED.newStu ? newSubjectHTML() : ''}
     ${s ? `<div class="toolbar">${others.length ? `<select class="input" id="add-course" style="width:auto">${others.map(c => opt(c.id, `${c.subject} · ${tName(c.teacherId)}`)).join('')}</select><button class="btn sm" data-act="sec-add">${I.plus}เพิ่มวิชานี้ในบิล</button>` : ''}<button class="btn ghost sm" data-act="student-edit" data-id="${esc(s.id)}">จัดการวิชาของนักเรียน</button></div>` : ''}
     <div class="sect"><h3><span>ปรับยอดอื่นๆ ทั้งบิล</span><button class="btn ghost sm" data-act="extra-add">${I.plus}เพิ่ม</button></h3>
       ${(d.extras || []).length ? `<table class="lines"><tbody>${d.extras.map((x, i) => `<tr><td><input class="input" data-x="${i}.label" value="${esc(x.label)}" aria-label="รายการ"></td><td style="width:150px"><input class="input num" type="number" data-x="${i}.amount" value="${esc(x.amount)}" aria-label="จำนวนเงิน"></td><td><button class="btn ghost sm" data-act="extra-del" data-i="${i}">ลบ</button></td></tr>`).join('')}</tbody></table>` : '<div class="muted small">เช่น ส่วนลดพิเศษ (ใส่ค่าติดลบ) หรือค่าเอกสาร</div>'}
@@ -1475,39 +1525,79 @@ function sectionHTML(sec, si) {
   const priceHint = fromTimetable(d) ? `<span class="muted small">ราคาและเครดิตจากตารางเรียน${d.srcFile ? ' · ' + esc(d.srcFile) : ''}</span>`
     : !cq ? '<span class="warn-t small">วิชานี้ยังไม่ได้เลือก Qualification</span>'
     : d.status !== 'draft' && Math.abs(cur - (+sec.rate || 0)) > 0.01 ? `<span class="warn-t small">ราคาตอนออกบิล · ${esc(cq.name)} ตอนนี้ ${fmt(cur)}</span><button class="btn sm" data-act="rate-refresh" data-i="${si}">ใช้ราคาปัจจุบัน</button>` : '';
+  if (sec._new) return newSecHTML(sec, si);
   return `<div class="sect">
     <h3><span>${esc(secLabel(sec))}${q ? ` <span class="tag">${esc(q)}</span>` : ''}</span><span class="toolbar">${priceHint}<span class="small" title="ราคาตาม Qualification (แก้ที่ ข้อมูลหลัก › ราคาค่าเรียน)">บาท/ชม. <b>${fmt(sec.rate)}</b></span><button class="btn ghost sm" data-act="sec-del" data-i="${si}">เอาออก</button></span></h3>
     <div class="carry ${sec.carry > 0 ? 'cr' : sec.carry < 0 ? 'db' : ''}">ยอดยกมา${prevRow ? `จาก${esc(thMonthLong(prevRow.month))}` : ''}: <b>${sec.carry > 0 ? 'เครดิต ' : sec.carry < 0 ? 'ค้างจ่าย ' : ''}${baht(Math.abs(sec.carry || 0))}</b> ${sec.rate ? `(${fmt(Math.abs(sec.carry || 0) / sec.rate)} ชม.)` : ''} ${sec.carry > 0 ? 'หักจากบิลนี้' : sec.carry < 0 ? 'บวกเข้าบิลนี้' : ''}
       ${drift ? `<span class="warn-t"> · ตอนนี้ยอดจริงคือ ${baht(live)}</span> <button class="btn sm" data-act="carry-refresh" data-i="${si}">ใช้ยอดล่าสุด</button>` : ''}</div>
     ${usageLine(sec, si)}
-    <div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่</th><th>เวลา (เช่น 17:00-18:00)</th><th style="width:80px">ชม.</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
+    ${classesHTML(sec, si)}
+  </div>`;
+}
+function classesHTML(sec, si) {
+  const pc = plannedClassHours(sec);
+  return `<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่</th><th>เริ่ม</th><th>เลิก</th><th style="width:80px">ชม.</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
     ${(sec.classes || []).map((c, ci) => `<tr${c.planned ? '' : ' class="row-added"'}>
       <td><input class="input" type="date" data-c="${si}.${ci}.date" value="${esc(c.date)}" aria-label="วันที่"></td>
-      <td><input class="input" data-c="${si}.${ci}.range" value="${esc(c.start ? `${c.start}-${c.end}` : '')}" placeholder="17:00-18:00" aria-label="เวลา"></td>
+      <td style="width:112px">${timeSelect(`${si}.${ci}.start`, c.start || '', 'เวลาเริ่ม')}</td><td style="width:112px">${timeSelect(`${si}.${ci}.end`, c.end || '', 'เวลาเลิก')}</td>
       <td><input class="input num" type="number" step="0.25" min="0" data-c="${si}.${ci}.hours" value="${esc(c.hours)}" aria-label="ชั่วโมง"></td>
       <td><select class="input" data-c="${si}.${ci}.status" aria-label="สถานะ">${Object.entries(CLASS_STATUS).map(([k, v]) => opt(k, v.th, k === c.status)).join('')}</select></td>
       <td><input class="input" data-c="${si}.${ci}.note" value="${esc(c.note || '')}" aria-label="หมายเหตุ"></td>
       <td><button class="btn ghost sm" data-act="cls-del" data-i="${si}.${ci}">ลบ</button></td></tr>`).join('')}
     </tbody></table></div>
     <div class="toolbar"><button class="btn sm" data-act="cls-row" data-i="${si}">${I.plus}เพิ่มวันเรียน</button>
-      <span class="muted small">หรือเพิ่มทุก</span><select class="input" style="width:auto" id="wk-${si}" aria-label="วันในสัปดาห์">${WEEKDAYS.map((w, i) => opt(i, w, i === 3)).join('')}</select><input class="input" style="width:130px" id="wkt-${si}" placeholder="17:00-18:00" aria-label="เวลา"><button class="btn sm" data-act="cls-weekly" data-i="${si}">เพิ่มทั้งเดือน</button></div>
+      <span class="muted small">หรือเพิ่มทุก</span><select class="input" style="width:auto" id="wk-${si}" aria-label="วันในสัปดาห์">${WEEKDAYS.map((w, i) => opt(i, w, i === 3)).join('')}</select><select class="input tsel" style="width:auto" id="wks-${si}" aria-label="เวลาเริ่ม"><option value="">เริ่ม</option>${DAY_TIMES.map(t => opt(t, t)).join('')}</select><select class="input tsel" style="width:auto" id="wke-${si}" aria-label="เวลาเลิก"><option value="">เลิก</option>${DAY_TIMES.map(t => opt(t, t)).join('')}</select><button class="btn sm" data-act="cls-weekly" data-i="${si}">เพิ่มทั้งเดือน</button></div>
     <div class="sec-foot"><label class="f" style="flex-direction:row;align-items:center;gap:8px">ชั่วโมงที่จอง (คิดเงินในบิลนี้)<input class="input num" style="width:90px" type="number" step="0.5" min="0" data-s="${si}.plannedHours" value="${esc(sec.plannedHours)}"></label>
       ${pc && Math.abs(pc - sec.plannedHours) > 0.01 ? `<span class="warn-t small">คลาสที่ลงวันไว้รวม ${fmt(pc)} ชม.</span> <button class="btn sm" data-act="use-class-hours" data-i="${si}">ใช้ตามคลาส</button>` : ''}
       <span class="num">ค่าเรียน ${fmt(secSub(sec))} ${(+sec.carry || 0) ? `${sec.carry > 0 ? '−' : '+'} ${fmt(Math.abs(sec.carry))}` : ''} = <b>${fmt(secSub(sec) - (+sec.carry || 0))}</b></span></div>
-  </div>`;
+`;
+}
+function setNewQual(sec, qid) { const q = qualById(qid); sec._new.qualId = q ? q.id : ''; sec.rate = q ? +q.price || 0 : 0; sec.qual = q ? q.name : ''; }
+// the student field: a name from the list is that student; a name not in the list is someone new (e.g. a trial class)
+function pickStudent(v) {
+  const d = ED.d, txt = String(v || '').trim(), key = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  ED.stuText = txt; ED.stuAmb = '';
+  const exact = S.students.find(x => stuPick(x) === txt), byName = S.students.filter(x => key(x.name) === key(txt));
+  const hit = exact || (byName.length === 1 ? byName[0] : null);
+  if (hit) { ED.newStu = null; ED.add = null; d.studentId = hit.id; ED.stuText = stuPick(hit); fillSections(); }
+  else if (txt && byName.length > 1) { ED.stuAmb = txt; ED.newStu = null; d.studentId = ''; d.sections = []; }
+  else if (txt) {
+    if (!ED.newStu) { ED.newStu = { board: 'UK', year: DEFAULT_YEAR.UK, qualId: '', parentName: '' }; ED.newStu.qualId = inferQualId(ED.newStu); ED.add = null; }
+    ED.newStu.name = txt; d.studentId = ''; d.sections = d.sections.filter(x => x._new);
+  } else { ED.newStu = null; ED.add = null; d.studentId = ''; d.sections = []; }
+  rerenderInvoice();
 }
 function rerenderInvoice() { const m = $('#modal-root .modal'); if (!m) return; const st = m.parentElement.scrollTop; m.innerHTML = invoiceHTML(); m.parentElement.scrollTop = st; bindInvoice(); }
 function bindInvoice() {
   const m = $('#modal-root .modal');
   m.onchange = e => {
     const t = e.target, d = ED.d;
-    if (t.dataset.f === 'studentId') { d.studentId = t.value; fillSections(); return rerenderInvoice(); }
+    if (t.dataset.f === 'stuText') return pickStudent(t.value);
+    if (t.dataset.ns) { // the new student's board, year, qualification
+      const n = ED.newStu, k = t.dataset.ns, was = n.qualId;
+      n[k] = t.value;
+      if (k === 'parentName') return;
+      if (k === 'board') n.year = DEFAULT_YEAR[n.board] || '';
+      if (k !== 'qualId') n.qualId = inferQualId(n);
+      if (n.qualId !== was) { // subjects that followed the student's level follow it again
+        d.sections.forEach(x => { if (x._new && (!x._new.qualId || x._new.qualId === was)) setNewQual(x, n.qualId); });
+        if (ED.add && (!ED.add.qualId || ED.add.qualId === was)) ED.add.qualId = n.qualId;
+      }
+      return rerenderInvoice();
+    }
+    if (t.dataset.add) {
+      const k = t.dataset.add; ED.add[k] = t.value;
+      if (k === 'subject' && t.value) { const tt = teachersSorted().find(x => sameSubj(x.subject, t.value)); if (tt && !ED.add.teacherId) ED.add.teacherId = tt.id; }
+      return rerenderInvoice();
+    }
+    if (t.dataset.nq) { setNewQual(d.sections[+t.dataset.nq], t.value); return rerenderInvoice(); }
     if (t.dataset.f === 'month') { if (!t.value) return; d.month = t.value; d.issueDate = `${t.value}-${pad(S.settings.issueDay || 1)}`; d.dueDate = `${t.value}-${pad(S.settings.dueDay || 3)}`; d.sections.forEach(s => { s.carry = balanceBefore(s.courseId, d.month); }); return rerenderInvoice(); }
     if (t.dataset.f) { d[t.dataset.f] = t.value; return; }
     if (t.dataset.s) { const [si, k] = t.dataset.s.split('.'); d.sections[+si][k] = +t.value || 0; return rerenderInvoice(); }
     if (t.dataset.c) {
       const [si, ci, k] = t.dataset.c.split('.'); const sec = d.sections[+si], c = sec.classes[+ci];
       if (k === 'range') { const r = parseRange(t.value); if (r) Object.assign(c, r); else if (!t.value.trim()) { c.start = ''; c.end = ''; } else toast('ใส่เวลาแบบ 17:00-18:00'); }
+      else if (k === 'start' || k === 'end') { c[k] = t.value; if (c.start && c.end) c.hours = spanHours(c.start, c.end); }
       else if (k === 'hours') c.hours = +t.value || 0; else c[k] = t.value;
       if (k === 'date' || k === 'note' || k === 'status') { if (k !== 'note') { sec.classes.sort((a, b) => a.date.localeCompare(b.date)); } }
       syncPlanned(sec); return rerenderInvoice();
@@ -1518,8 +1608,9 @@ function bindInvoice() {
   m.oninput = e => { const t = e.target; if (t.dataset.f === 'note') ED.d.note = t.value; };
 }
 function addWeekly(si) {
-  const d = ED.d, sec = d.sections[si], wd = +$('#wk-' + si).value, r = parseRange($('#wkt-' + si).value);
-  if (!r) return toast('ใส่เวลาแบบ 17:00-18:00');
+  const d = ED.d, sec = d.sections[si], wd = +$('#wk-' + si).value, a = $('#wks-' + si).value, b = $('#wke-' + si).value;
+  if (!a || !b) return toast('เลือกเวลาเริ่มและเวลาเลิก');
+  const r = { start: a, end: b, hours: spanHours(a, b) };
   const n = monthDays(d.month); let added = 0;
   for (let day = 1; day <= n; day++) { const iso = `${d.month}-${pad(day)}`; if (toDate(iso).getDay() === wd && !sec.classes.some(c => c.date === iso && c.start === r.start)) { sec.classes.push({ date: iso, ...r, status: 'scheduled', planned: true, note: '' }); added++; } }
   sec.classes.sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || ''));
@@ -1527,8 +1618,10 @@ function addWeekly(si) {
 }
 async function saveInvoice() {
   const d = ED.d;
-  if (!d.studentId) return toast('เลือกนักเรียนก่อน');
+  if (!d.studentId && !ED.newStu) return toast('เลือกหรือพิมพ์ชื่อนักเรียนก่อน');
   if (!d.sections.length) return toast('บิลต้องมีอย่างน้อย 1 วิชา');
+  const fresh = d.sections.filter(x => x._new), noQ = fresh.find(x => !x._new.qualId);
+  if (noQ) return toast(`เลือก Qualification ให้วิชา ${noQ.subject} ก่อนบันทึก`);
   if (ED.id && !ED.conflictOk) { const cur = S.invoices.find(i => i.id === ED.id); if (changedSince(cur, ED.baseAt)) { ED.conflictOk = true; return toast(conflictText(cur), 10000); } }
   if (!ED.id && S.invoices.some(i => i.studentId === d.studentId && i.month === d.month)) return toast('นักเรียนคนนี้มีบิลเดือนนี้แล้ว เปิดบิลเดิมเพื่อแก้ไข');
   d.payments = (d.payments || []).filter(p => +p.amount);
@@ -1537,7 +1630,25 @@ async function saveInvoice() {
   if (d.payments.length && d.status === 'draft') d.status = 'sent';
   d.total = invTotal(d);
   const id = ED.id || store.newId('invoices'); const btn = $('[data-act="inv-save"]'); if (btn) btn.disabled = true;
-  try { await store.set('invoices', id, clean(d)); closeModal(); toast(`บันทึก ${d.number} แล้ว`); } catch (e) { if (btn) btn.disabled = false; }
+  try {
+    if (ED.newStu) { // someone new: added to the students
+      const n = ED.newStu; let sid = `S_${slug(n.name)}_${slug(n.year || 'na')}`, k = 2;
+      while (studentById(sid)) sid = sid.replace(/_\d+$/, '') + '_' + k++;
+      await store.set('students', sid, clean({ name: n.name, board: n.board, year: n.year, school: '', family: '', parentName: n.parentName || '', phone: '', note: 'ทดลองเรียน · เพิ่มจากบิลใหม่', active: true }));
+      d.studentId = sid; ED.newStu = null;
+    }
+    for (const x of fresh) { // a new subject becomes a course of the student
+      let cid = newCourseId(d.studentId, x.teacherId); const taken = courseById(cid);
+      if (taken && !sameSubj(taken.subject, x.subject)) cid += '_' + slug(x.subject);
+      if (!courseById(cid)) await store.set('courses', cid, clean({ studentId: d.studentId, teacherId: x.teacherId, subject: x.subject, qualId: x._new.qualId, rateCustom: false, rate: x.rate, accountId: '', active: true, adjustments: [] }));
+      x.courseId = cid; delete x._new;
+    }
+    const subj = fresh.length ? settingsWithSubjects(fresh.map(x => x.subject)) : null;
+    if (subj) await store.set('settings', 'main', subj);
+    if (!d.payToAccountId) d.payToAccountId = defaultPayTo(d.sections) || S.settings.defaultAccountId || '';
+    d.total = invTotal(d);
+    await store.set('invoices', id, clean(d)); closeModal(); toast(`บันทึก ${d.number} แล้ว`);
+  } catch (e) { if (btn) btn.disabled = false; }
 }
 
 /* ================= quick payment ================= */
@@ -1900,6 +2011,18 @@ document.addEventListener('click', async e => {
     case 'inv-save': saveInvoice(); break;
     case 'inv-del': { const iid = ED.id, back = ED; deleteBills([iid], () => { ED = back; openModal(invoiceHTML(), 'wide'); bindInvoice(); }); break; }
     case 'sec-add': { const c = courseById($('#add-course').value); if (c) { d.sections.push(newSection(c, d.month)); rerenderInvoice(); } break; }
+    case 'sec-new': {
+      const a = ED.add || {}; if (!a.subject) { toast('เลือกวิชาก่อน'); break; } if (!a.teacherId) { toast('เลือกครูก่อน'); break; }
+      const subj = appSubject(a.subject), own = d.studentId ? coursesOf(d.studentId).find(c => c.teacherId === a.teacherId && sameSubj(c.subject, subj)) : null;
+      if (own || d.sections.some(x => x.teacherId === a.teacherId && sameSubj(x.subject, subj))) {
+        if (d.sections.some(x => x.courseId && own && x.courseId === own.id) || !own) { toast('วิชานี้อยู่ในบิลแล้ว'); break; }
+        d.sections.push(newSection(own, d.month)); ED.add = null; rerenderInvoice(); break; // the student already learns it: use that course
+      }
+      const sec = { courseId: '', _new: { qualId: '' }, subject: subj, teacherId: a.teacherId, rate: 0, qual: '', plannedHours: 0, classes: [], carry: 0 };
+      setNewQual(sec, a.qualId); d.sections.push(sec);
+      if (!d.payToAccountId) d.payToAccountId = defaultPayTo(d.sections.filter(x => x.courseId)) || S.settings.defaultAccountId || '';
+      ED.add = null; rerenderInvoice(); break;
+    }
     case 'sec-del': d.sections.splice(+el.dataset.i, 1); rerenderInvoice(); break;
     case 'carry-refresh': { const sec = d.sections[+el.dataset.i]; sec.carry = balanceBefore(sec.courseId, d.month); rerenderInvoice(); break; }
     case 'use-class-hours': { const sec = d.sections[+el.dataset.i]; sec.plannedHours = r2(plannedClassHours(sec)); rerenderInvoice(); break; }

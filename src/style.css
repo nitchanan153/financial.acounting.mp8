@@ -438,3 +438,7 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .paper .d-tot .tr{display:flex;justify-content:space-between;gap:12px;padding:2px 0}
 .paper .d-tot .tr span:last-child{white-space:nowrap;text-align:right}
 .paper .d-tot .tr.gt{border-top:2.5px solid #16202a;margin-top:6px;padding-top:8px;font-size:20px;font-weight:700;color:#1b5b87}
+/* bill by hand: someone new, subjects, class times */
+.new-stu{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;margin-top:10px;background:var(--surface-2);display:flex;flex-direction:column;gap:8px}
+.add-subj .grid4{align-items:end}
+select.tsel{min-width:100px}
