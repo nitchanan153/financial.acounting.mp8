@@ -161,7 +161,7 @@ function edSet(k, v) {
     else if (f === 'rate') { sec.rate = numIn(v); sec.rateManual = true; }
     else if (f === 'rest') sec.plannedHours = r2(bookedRowHours(sec) + Math.abs(numIn(v)));
     else if (f === 'carry') sec.carry = numIn(v);
-    else if (['prevCredits', 'prevPaid', 'prevOpening'].includes(f)) { if (String(v).trim() === '') delete sec[f]; else sec[f] = numIn(v); if (f !== 'prevCredits') carryFromPrev(sec); }
+    else if (['prevCredits', 'prevPaid', 'prevOpening'].includes(f)) { if (String(v).trim() === '') delete sec[f]; else sec[f] = numIn(v); carryFromPrev(sec); } // Credits Hr. → payment → balance
     return false;
   }
   const f = p[3];
@@ -174,6 +174,45 @@ function edSet(k, v) {
 }
 // last month's classes or payment changed: the balance they add up to becomes this bill's carried amount
 function carryFromPrev(sec) { const st = lastMonthStatement(ED.d, sec); if (st) sec.carry = st.auto; }
+/* The calendar button beside a class: pick the day and the start and end times; the hours follow the times. The
+   choice is written as "2026-11-05 (15:00-16:00)" into the class's date field, so it is read like a typed date. */
+let DT_SCROLL = [];
+function closeDtPick() { const p = $('#dt-pop'); if (p) p.remove(); document.removeEventListener('mousedown', dtOutside, true); DT_SCROLL.forEach(f => f()); DT_SCROLL = []; }
+function dtOutside(e) { const p = $('#dt-pop'); if (p && !p.contains(e.target) && !e.target.closest('[data-act="dt-pick"]')) closeDtPick(); }
+function dtPick(btn) {
+  const k = btn.dataset.for, [z, si, ci] = k.split('.'), sec = ED.d.sections[+si], x = (z === 'pc' ? sec.prevClasses : sec.classes)[+ci];
+  if (!x) return; const open = $('#dt-pop'); closeDtPick(); if (open && open.dataset.for === k) return;
+  const month = z === 'pc' ? shiftMonth(ED.d.month, -1) : ED.d.month, times = v => `<option value="">--:--</option>${uniq(DAY_TIMES.concat(v ? [v] : [])).sort().map(t => opt(t, t, t === v)).join('')}`;
+  const pop = document.createElement('div'); pop.id = 'dt-pop'; pop.className = 'dt-pop'; pop.dataset.for = k; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'เลือกวันที่และเวลา');
+  pop.innerHTML = `<label class="f">วันที่<input class="input" type="date" id="dt-d" value="${esc(x.date || `${month}-01`)}"></label>
+    <div class="dt-t"><label class="f">เริ่ม<select class="input" id="dt-s">${times(x.start)}</select></label><label class="f">เลิก<select class="input" id="dt-e">${times(x.end)}</select></label></div>
+    <div class="muted small" id="dt-h"></div>
+    <div class="dt-f"><button type="button" class="btn sm" data-act="dt-cancel">ยกเลิก</button><button type="button" class="btn primary sm" data-act="dt-ok" data-for="${esc(k)}">ใช้วันและเวลานี้</button></div>`;
+  btn.closest('.modal').appendChild(pop);
+  const r = btn.getBoundingClientRect(), h = pop.offsetHeight, w = pop.offsetWidth;
+  pop.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
+  pop.style.top = `${r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6}px`;
+  const hrs = () => { const s = $('#dt-s').value, e = $('#dt-e').value; $('#dt-h').textContent = s && e ? (spanHours(s, e) > 0 ? `= ${fmt(spanHours(s, e))} ชม.` : 'เวลาเลิกต้องหลังเวลาเริ่ม') : 'ไม่ใส่เวลาก็ได้ (ชั่วโมงคงเดิม)'; };
+  let len = x.start && x.end && spanHours(x.start, x.end) > 0 ? spanHours(x.start, x.end) : +x.hours || 1; // a new start keeps the class's length
+  $('#dt-s').onchange = () => { const s = $('#dt-s').value, e = $('#dt-e'); if (s) { const m = Math.min(+s.slice(0, 2) * 60 + +s.slice(3) + Math.round(len * 60), 24 * 60 - 15); const t = `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; if (![...e.options].some(o => o.value === t)) e.add(new Option(t, t)); e.value = t; } hrs(); };
+  $('#dt-e').onchange = () => { const s = $('#dt-s').value, e = $('#dt-e').value; if (s && e && spanHours(s, e) > 0) len = spanHours(s, e); hrs(); };
+  hrs();
+  pop.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); closeDtPick(); btn.focus(); } if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); dtApply(k); } };
+  document.addEventListener('mousedown', dtOutside, true);
+  // it stays put on screen: scrolling the bill away from it closes it
+  DT_SCROLL = [btn.closest('.modal-bg'), btn.closest('.ed-wrap')].filter(Boolean).map(x => {
+    const at = [x.scrollTop, x.scrollLeft], f = () => { if (Math.abs(x.scrollTop - at[0]) + Math.abs(x.scrollLeft - at[1]) > 40) closeDtPick(); };
+    x.addEventListener('scroll', f); return () => x.removeEventListener('scroll', f);
+  });
+  const d = $('#dt-d'); d.focus(); try { d.showPicker(); } catch (e) { /* the browser opens it on click */ }
+}
+function dtApply(k) {
+  const d = $('#dt-d').value, s = $('#dt-s').value, e = $('#dt-e').value;
+  if (!d) return toast('เลือกวันที่');
+  if (s && e && spanHours(s, e) <= 0) return toast('เวลาเลิกต้องหลังเวลาเริ่ม');
+  closeDtPick(); edSet(`${k}.desc`, `${d}${s && e ? ` (${s}-${e})` : ''}`); refreshPaper(true);
+  const n = $(`[data-k="${CSS.escape(k + '.desc')}"]`); if (n) n.focus({ preventScroll: true });
+}
 // a field sized to its words (the subject, level and price in a subject's heading)
 let FIT_SPAN = null;
 function fitIn(el) { // measured in the page, so the width follows whichever font the browser is really using
@@ -765,6 +804,9 @@ document.addEventListener('click', async e => {
     case 'pcls-reset': { const sec = d.sections[+el.dataset.i]; sec.prevClasses = prevSourceClasses(d, sec); sec._prevAuto = true; carryFromPrev(sec); rerenderInvoice(); break; }
     case 'cls-del': { const [si, ci] = el.dataset.i.split('.'), sec = d.sections[+si]; editPlan(sec, () => { sec.classes.splice(+ci, 1); }); rerenderInvoice(); break; }
     case 'cls-weekly': addWeekly(+el.dataset.i); break;
+    case 'dt-pick': dtPick(el); break;
+    case 'dt-ok': dtApply(el.dataset.for); break;
+    case 'dt-cancel': closeDtPick(); break;
     case 'extra-add': (d.extras ||= []).push({ label: '', amount: 0 }); rerenderInvoice(`x.${d.extras.length - 1}.label`); break;
     case 'extra-del': d.extras.splice(+el.dataset.i, 1); rerenderInvoice(); break;
     case 'payrow-add': (d.payments ||= []).push({ date: todayISO(), time: '', fromBank: '', toAccountId: d.payToAccountId, amount: Math.max(0, r2(invTotal(d) - invPaid(d))), note: '' }); rerenderInvoice(); break;

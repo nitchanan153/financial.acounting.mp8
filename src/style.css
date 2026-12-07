@@ -494,3 +494,11 @@ select.tsel{min-width:100px}
 .t th.tick.rv,.t td.tick.rv{width:auto;min-width:64px}
 .t th.tick.rv .rv-h span,.t td.tick.rv .rv-box > *{min-width:24px;text-align:center}
 .t td.tick .rv-box{display:flex;justify-content:center;gap:6px}
+/* bill editor: calendar button beside a class's date, and its picker */
+.paper .d-in .ein{flex:1}
+.paper .ed-cal{flex:none;width:24px;height:22px;display:grid;place-items:center;border:1px solid #d5dde4;border-radius:6px;background:#fff;color:#1b5b87;cursor:pointer;padding:0}
+.paper .ed-cal svg{width:14px;height:14px}
+.paper .ed-cal:hover,.paper .ed-cal:focus-visible{background:#e9f1f8;border-color:#9fb3c4}
+.dt-pop{position:fixed;z-index:80;width:260px;background:var(--surface,#fff);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(15,30,45,.18);padding:12px;display:flex;flex-direction:column;gap:8px}
+.dt-pop .dt-t{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dt-pop .dt-f{display:flex;justify-content:flex-end;gap:6px}
