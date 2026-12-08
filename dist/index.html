@@ -530,6 +530,13 @@ select.tsel{min-width:100px}
 .paper .d-sign .sig-d{height:46px;display:flex;align-items:flex-end;justify-content:center;font-size:15px;font-weight:600;color:#1f2a35;padding-bottom:4px}
 .paper .d-sign .sig + .ln,.paper .d-sign .sig-d + .ln{margin-top:2px}
 .paper.inv.rc .d-sign{padding-top:18px}
+/* payments page: the date and time the money came in, beside the check */
+.recv-cell{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.recv-dt{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.recv-dt .input.sm{height:30px;padding:2px 6px;font-size:13px;width:auto}
+.recv-dt .hm{display:inline-flex;align-items:center;gap:2px}
+.recv-dt .hm select{width:54px;padding-right:2px}
+.recv-dt.todo .hm select{border-color:#e0b35b;background:#fffaf0}
 
 </style>
 </head>
@@ -1620,12 +1627,36 @@ function viewPayments() {
   ${monthChips('dash-month', sel, invMonths())}
   <div class="kpis">${Object.entries(byAcc).map(([a, v]) => `<div class="card kpi"><div class="k">${esc(a === '_none' ? 'ไม่ระบุบัญชี' : accShort(accountById(a)))}</div><div class="v">${baht(v)}</div><div class="s">${esc(accountById(a)?.accountName || '')}</div></div>`).join('')}</div>
   <div class="card"><div class="card-h"><h2>รายการโอน ${rows.length} รายการ</h2><div class="chips">${[['all', 'ทั้งหมด'], ['unverified', 'รอตรวจยอด'], ['nodate', 'ไม่มีวันที่']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="pay-filter" data-v="${k}">${l}</button>`).join('')}</div></div><div class="card-b tbl-wrap">
-    ${shown.length ? `<table class="t"><thead><tr><th>วันที่</th><th>เวลา</th><th>นักเรียน</th><th>บิล</th>${tIds.map(t => `<th class="n">${esc(tName(t).replace(/^Kru\s*/, ''))}</th>`).join('')}<th class="n">ยอดโอน</th><th>โอนจาก</th><th>เข้าบัญชี</th><th>ตรวจ</th></tr></thead><tbody>
-    ${shown.map(({ inv, p }) => { const s = studentById(inv.studentId), share = invPaid(inv) ? (+p.amount || 0) / invPaid(inv) : 0; return `<tr><td>${p.date ? esc(thDate(p.date)) : '<span class="neg small">ไม่มีวันที่</span>'}</td><td>${esc(p.time || '')}</td><td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span></td><td><button class="btn ghost sm" data-act="doc-receipt" data-id="${esc(inv.id)}">${esc(inv.number)}</button></td>
+    ${shown.length ? `<table class="t"><thead><tr><th>วันที่</th><th>เวลา</th><th>นักเรียน</th><th>บิล</th><th>ใบเสร็จ</th>${tIds.map(t => `<th class="n">${esc(tName(t).replace(/^Kru\s*/, ''))}</th>`).join('')}<th class="n">ยอดโอน</th><th>โอนจาก</th><th>เข้าบัญชี</th><th>ตรวจเช็ค · วันเวลาที่รับเงิน</th></tr></thead><tbody>
+    ${shown.map(({ inv, p, pi }) => { const s = studentById(inv.studentId), share = invPaid(inv) ? (+p.amount || 0) / invPaid(inv) : 0; return `<tr><td>${p.date ? esc(thDate(p.date)) : '<span class="neg small">ไม่มีวันที่</span>'}</td><td>${esc(p.time || '')}</td><td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span></td><td><button class="btn ghost sm" data-act="doc-invoice" data-id="${esc(inv.id)}" title="เปิดใบแจ้งหนี้">${esc(inv.number)}</button></td>
+      <td>${inv.receiptNo ? `<button class="btn ghost sm" data-act="doc-receipt" data-id="${esc(inv.id)}" title="เปิดใบเสร็จ">${esc(inv.receiptNo)}</button>` : '<span class="muted small" title="ออกเลขใบเสร็จเมื่อติ๊กรับเงินหรือบันทึกการชำระ">ยังไม่ออก</span>'}</td>
       ${tIds.map(t => { const v = sum((inv.sections || []).filter(x => x.teacherId === t), x => secShare(inv, x).paidShare) * share; return `<td class="n">${v ? fmt(v) : '<span class="muted">–</span>'}</td>`; }).join('')}
-      <td class="n" style="white-space:nowrap"><b>${fmt(p.amount)}</b>${p.slipId ? ` <button type="button" class="slip-up view" data-act="slip-view" data-v="${esc(p.slipId)}" title="ดูสลิป">${I.clip}</button>` : ''}</td><td>${esc(p.fromBank || '')}</td><td>${esc(accShort(accountById(p.toAccountId)))}</td><td>${checkCell(inv)}</td></tr>`; }).join('')}
-    </tbody><tfoot><tr><td colspan="4">รวม</td>${tIds.map(t => `<td class="n">${fmt(sum(shown, ({ inv, p }) => sum((inv.sections || []).filter(x => x.teacherId === t), x => secShare(inv, x).paidShare) * (invPaid(inv) ? (+p.amount || 0) / invPaid(inv) : 0)))}</td>`).join('')}<td class="n">${fmt(sum(shown, r => r.p.amount))}</td><td colspan="3"></td></tr></tfoot></table>` : '<div class="empty">ยังไม่มีรายการรับเงินในเดือนนี้</div>'}
+      <td class="n" style="white-space:nowrap"><b>${fmt(p.amount)}</b>${p.slipId ? ` <button type="button" class="slip-up view" data-act="slip-view" data-v="${esc(p.slipId)}" title="ดูสลิป">${I.clip}</button>` : ''}</td><td>${esc(p.fromBank || '')}</td><td>${esc(accShort(accountById(p.toAccountId)))}</td><td><div class="recv-cell">${recvPick(inv, p, pi)}${checkCell(inv)}</div></td></tr>`; }).join('')}
+    </tbody><tfoot><tr><td colspan="5">รวม</td>${tIds.map(t => `<td class="n">${fmt(sum(shown, ({ inv, p }) => sum((inv.sections || []).filter(x => x.teacherId === t), x => secShare(inv, x).paidShare) * (invPaid(inv) ? (+p.amount || 0) / invPaid(inv) : 0)))}</td>`).join('')}<td class="n">${fmt(sum(shown, r => r.p.amount))}</td><td colspan="3"></td></tr></tfoot></table>` : '<div class="empty">ยังไม่มีรายการรับเงินในเดือนนี้</div>'}
   </div></div>`;
+}
+
+// the date and time the money came in, set by the admin when checking the payment (the receipt's dates follow it)
+function recvPick(inv, p, pi) {
+  const [h, m] = String(p.time || '').split(':'), k = `${esc(inv.id)}|${pi}`, dis = S.canWrite ? '' : 'disabled';
+  const sel = (part, n, cur, label) => `<select class="input sm" data-recv="${part}" data-pay="${k}" ${dis} aria-label="${label}"><option value="">--</option>${Array.from({ length: n }, (_, x) => opt(pad(x), pad(x), pad(x) === cur)).join('')}</select>`;
+  return `<div class="recv-dt${p.date && p.time ? '' : ' todo'}" title="วันที่และเวลาที่รับเงินจริง (ใบเสร็จใช้วันที่นี้)"><input class="input sm" type="date" data-recv="date" data-pay="${k}" value="${esc(p.date || '')}" ${dis} aria-label="วันที่รับเงิน">
+    <span class="hm">${sel('h', 24, h, 'ชั่วโมงที่รับเงิน')}<b>:</b>${sel('m', 60, m, 'นาทีที่รับเงิน')}</span></div>`;
+}
+function afterPayments() {
+  $('#main').onchange = async e => { // property, not a listener: render() calls this every time
+    const t = e.target; if (!t.dataset.recv) return;
+    if (!S.canWrite) return toast('บัญชีนี้ดูได้อย่างเดียว');
+    const [id, pi] = t.dataset.pay.split('|'), inv = S.invoices.find(i => i.id === id); if (!inv || !inv.payments?.[+pi]) return;
+    const row = t.closest('.recv-dt'), v = x => row.querySelector(`[data-recv="${x}"]`).value;
+    const d = JSON.parse(JSON.stringify(inv)), p = d.payments[+pi], h = v('h'), m = v('m');
+    p.date = v('date') || null;
+    p.time = h ? `${h}:${m || '00'}` : '';
+    if (h && !m) row.querySelector('[data-recv="m"]').value = '00';
+    p.recvSet = { at: new Date().toISOString(), by: ME.id || null };
+    try { await saveWithRetry('invoices', id, clean(d)); toast(`บันทึกวันเวลารับเงิน ${p.date ? thDate(p.date) : '–'}${p.time ? ' ' + p.time : ''} · ${inv.number}`); } catch (err) { render(); }
+  };
+  bindTips();
 }
 
 /* ================= master data ================= */
@@ -1725,7 +1756,7 @@ function afterMaster() {
 }
 
 const VIEWS = { dashboard: viewDashboard, invoices: viewInvoices, classes: viewClasses, payments: viewPayments, master: viewMaster };
-const AFTER = { dashboard: bindTips, invoices: afterInvoices, classes: afterClasses, master: afterMaster };
+const AFTER = { dashboard: bindTips, invoices: afterInvoices, classes: afterClasses, payments: afterPayments, master: afterMaster };
 
 /* --- page forms that keep what was typed until it is saved --- */
 const pricingDraftStart = () => ({ base: JSON.stringify(pricing()), rows: null, ack: false, lowAck: '' });

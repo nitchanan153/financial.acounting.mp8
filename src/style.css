@@ -520,3 +520,10 @@ select.tsel{min-width:100px}
 .paper .d-sign .sig-d{height:46px;display:flex;align-items:flex-end;justify-content:center;font-size:15px;font-weight:600;color:#1f2a35;padding-bottom:4px}
 .paper .d-sign .sig + .ln,.paper .d-sign .sig-d + .ln{margin-top:2px}
 .paper.inv.rc .d-sign{padding-top:18px}
+/* payments page: the date and time the money came in, beside the check */
+.recv-cell{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.recv-dt{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.recv-dt .input.sm{height:30px;padding:2px 6px;font-size:13px;width:auto}
+.recv-dt .hm{display:inline-flex;align-items:center;gap:2px}
+.recv-dt .hm select{width:54px;padding-right:2px}
+.recv-dt.todo .hm select{border-color:#e0b35b;background:#fffaf0}
