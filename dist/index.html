@@ -537,6 +537,13 @@ select.tsel{min-width:100px}
 .recv-dt .hm{display:inline-flex;align-items:center;gap:2px}
 .recv-dt .hm select{width:54px;padding-right:2px}
 .recv-dt.todo .hm select{border-color:#e0b35b;background:#fffaf0}
+/* payments page: the bank and account a payment came from */
+.from-pick{display:flex;flex-direction:column;gap:4px;min-width:170px}
+.from-pick .input.sm{height:30px;padding:2px 6px;font-size:13px;width:100%}
+/* payments page: date above time in the check column, to keep the table narrow */
+.recv-cell{flex-direction:column;align-items:flex-start;gap:6px}
+.recv-dt{flex-direction:column;align-items:flex-start;gap:4px}
+.recv-dt input[type=date]{width:140px}
 
 </style>
 </head>
@@ -857,6 +864,11 @@ const S = {
 };
 const BANKS = ['KBANK', 'SCB', 'BBL', 'KTB', 'TTB', 'KRUNGSRI', 'UOB', 'GSB', 'CIMB', 'LH', 'PromptPay', 'Cash', 'Other'];
 const BANK_LABEL = { KBANK: 'K-Bank', SCB: 'SCB', BBL: 'Bangkok Bank', KTB: 'Krungthai', TTB: 'TTB', KRUNGSRI: 'Krungsri', UOB: 'UOB', GSB: 'GSB' };
+// the banks a parent pays from, as the pickers show them (the stored value stays the code)
+const BANK_TH = { KBANK: 'กสิกรไทย (KBank)', SCB: 'ไทยพาณิชย์ (SCB)', BBL: 'กรุงเทพ (BBL)', KTB: 'กรุงไทย (KTB)', TTB: 'ทีทีบี (TTB)', KRUNGSRI: 'กรุงศรี (Krungsri)', UOB: 'ยูโอบี (UOB)', GSB: 'ออมสิน (GSB)', CIMB: 'ซีไอเอ็มบี (CIMB)', LH: 'แลนด์ แอนด์ เฮ้าส์ (LH Bank)', PromptPay: 'พร้อมเพย์', Cash: 'เงินสด', Other: 'อื่นๆ' };
+const bankOpts = cur => `<option value="">– ธนาคาร –</option>${uniq(BANKS.concat(cur ? [cur] : [])).map(b => opt(b, BANK_TH[b] || b, b === cur)).join('')}`;
+// "K-Bank · Somchai 123-4-56789-0": the bank and the account a payment came from
+const payFrom = p => [BANK_LABEL[p.fromBank] || p.fromBank || '', p.fromAccount || ''].filter(Boolean).join(' · ');
 // a class's status, in the order the lists offer them; "other" carries its own words (statusText) and the hours typed
 const CLASS_STATUS = {
   completed: { th: 'Completed', en: 'Completed', charge: true },
@@ -1631,11 +1643,17 @@ function viewPayments() {
     ${shown.map(({ inv, p, pi }) => { const s = studentById(inv.studentId), share = invPaid(inv) ? (+p.amount || 0) / invPaid(inv) : 0; return `<tr><td>${p.date ? esc(thDate(p.date)) : '<span class="neg small">ไม่มีวันที่</span>'}</td><td>${esc(p.time || '')}</td><td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span></td><td><button class="btn ghost sm" data-act="doc-invoice" data-id="${esc(inv.id)}" title="เปิดใบแจ้งหนี้">${esc(inv.number)}</button></td>
       <td>${inv.receiptNo ? `<button class="btn ghost sm" data-act="doc-receipt" data-id="${esc(inv.id)}" title="เปิดใบเสร็จ">${esc(inv.receiptNo)}</button>` : '<span class="muted small" title="ออกเลขใบเสร็จเมื่อติ๊กรับเงินหรือบันทึกการชำระ">ยังไม่ออก</span>'}</td>
       ${tIds.map(t => { const v = sum((inv.sections || []).filter(x => x.teacherId === t), x => secShare(inv, x).paidShare) * share; return `<td class="n">${v ? fmt(v) : '<span class="muted">–</span>'}</td>`; }).join('')}
-      <td class="n" style="white-space:nowrap"><b>${fmt(p.amount)}</b>${p.slipId ? ` <button type="button" class="slip-up view" data-act="slip-view" data-v="${esc(p.slipId)}" title="ดูสลิป">${I.clip}</button>` : ''}</td><td>${esc(p.fromBank || '')}</td><td>${esc(accShort(accountById(p.toAccountId)))}</td><td><div class="recv-cell">${recvPick(inv, p, pi)}${checkCell(inv)}</div></td></tr>`; }).join('')}
+      <td class="n" style="white-space:nowrap"><b>${fmt(p.amount)}</b>${p.slipId ? ` <button type="button" class="slip-up view" data-act="slip-view" data-v="${esc(p.slipId)}" title="ดูสลิป">${I.clip}</button>` : ''}</td><td>${fromPick(inv, p, pi)}</td><td>${esc(accShort(accountById(p.toAccountId)))}</td><td><div class="recv-cell">${recvPick(inv, p, pi)}${checkCell(inv)}</div></td></tr>`; }).join('')}
     </tbody><tfoot><tr><td colspan="5">รวม</td>${tIds.map(t => `<td class="n">${fmt(sum(shown, ({ inv, p }) => sum((inv.sections || []).filter(x => x.teacherId === t), x => secShare(inv, x).paidShare) * (invPaid(inv) ? (+p.amount || 0) / invPaid(inv) : 0)))}</td>`).join('')}<td class="n">${fmt(sum(shown, r => r.p.amount))}</td><td colspan="3"></td></tr></tfoot></table>` : '<div class="empty">ยังไม่มีรายการรับเงินในเดือนนี้</div>'}
   </div></div>`;
 }
 
+// the bank and account a payment came from, typed or picked on the payments page
+function fromPick(inv, p, pi) {
+  const k = `${esc(inv.id)}|${pi}`, dis = S.canWrite ? '' : 'disabled';
+  return `<div class="from-pick"><select class="input sm" data-recv="bank" data-pay="${k}" ${dis} aria-label="โอนจากธนาคาร">${bankOpts(p.fromBank)}</select>
+    <input class="input sm" data-recv="acct" data-pay="${k}" value="${esc(p.fromAccount || '')}" placeholder="ชื่อ / เลขบัญชีผู้โอน" ${dis} aria-label="โอนจากบัญชี" autocomplete="off"></div>`;
+}
 // the date and time the money came in, set by the admin when checking the payment (the receipt's dates follow it)
 function recvPick(inv, p, pi) {
   const [h, m] = String(p.time || '').split(':'), k = `${esc(inv.id)}|${pi}`, dis = S.canWrite ? '' : 'disabled';
@@ -1648,13 +1666,18 @@ function afterPayments() {
     const t = e.target; if (!t.dataset.recv) return;
     if (!S.canWrite) return toast('บัญชีนี้ดูได้อย่างเดียว');
     const [id, pi] = t.dataset.pay.split('|'), inv = S.invoices.find(i => i.id === id); if (!inv || !inv.payments?.[+pi]) return;
-    const row = t.closest('.recv-dt'), v = x => row.querySelector(`[data-recv="${x}"]`).value;
-    const d = JSON.parse(JSON.stringify(inv)), p = d.payments[+pi], h = v('h'), m = v('m');
-    p.date = v('date') || null;
-    p.time = h ? `${h}:${m || '00'}` : '';
-    if (h && !m) row.querySelector('[data-recv="m"]').value = '00';
-    p.recvSet = { at: new Date().toISOString(), by: ME.id || null };
-    try { await saveWithRetry('invoices', id, clean(d)); toast(`บันทึกวันเวลารับเงิน ${p.date ? thDate(p.date) : '–'}${p.time ? ' ' + p.time : ''} · ${inv.number}`); } catch (err) { render(); }
+    const d = JSON.parse(JSON.stringify(inv)), p = d.payments[+pi]; let said;
+    if (t.dataset.recv === 'bank') { p.fromBank = t.value; said = `โอนจาก ${BANK_TH[t.value] || t.value || '–'}`; }
+    else if (t.dataset.recv === 'acct') { p.fromAccount = t.value.trim(); if (!p.fromAccount) delete p.fromAccount; said = `บัญชีผู้โอน ${p.fromAccount || '–'}`; }
+    else {
+      const row = t.closest('.recv-dt'), v = x => row.querySelector(`[data-recv="${x}"]`).value, h = v('h'), m = v('m');
+      p.date = v('date') || null;
+      p.time = h ? `${h}:${m || '00'}` : '';
+      if (h && !m) row.querySelector('[data-recv="m"]').value = '00';
+      p.recvSet = { at: new Date().toISOString(), by: ME.id || null };
+      said = `วันเวลารับเงิน ${p.date ? thDate(p.date) : '–'}${p.time ? ' ' + p.time : ''}`;
+    }
+    try { await saveWithRetry('invoices', id, clean(d)); toast(`บันทึก${said} · ${inv.number}`); } catch (err) { render(); }
   };
   bindTips();
 }
@@ -2097,7 +2120,7 @@ function invoiceHTML() {
     <div class="sect"><h3><span>การชำระเงิน (ไม่แสดงในบิล) · รับแล้ว <span id="ed-due">${baht(paid)} / ${baht(total)}</span></span><button class="btn ghost sm" data-act="payrow-add">${I.plus}เพิ่มการชำระ</button></h3>
       ${(d.payments || []).length ? `<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่โอน</th><th>เวลา</th><th>โอนจาก</th><th>เข้าบัญชี</th><th>ยอด</th><th></th></tr></thead><tbody>${d.payments.map((p, i) => `<tr>
         <td><input class="input" type="date" data-p="${i}.date" value="${esc(p.date || '')}" aria-label="วันที่"></td><td style="width:96px"><input class="input" data-p="${i}.time" value="${esc(p.time || '')}" placeholder="14:30" aria-label="เวลา"></td>
-        <td><select class="input" data-p="${i}.fromBank" aria-label="โอนจาก"><option value="">–</option>${uniq(BANKS.concat(p.fromBank ? [p.fromBank] : [])).map(b => opt(b, b, b === p.fromBank)).join('')}</select></td>
+        <td><select class="input" data-p="${i}.fromBank" aria-label="โอนจากธนาคาร">${bankOpts(p.fromBank)}</select><input class="input" data-p="${i}.fromAccount" value="${esc(p.fromAccount || '')}" placeholder="ชื่อ / เลขบัญชีผู้โอน" aria-label="โอนจากบัญชี" style="margin-top:4px"></td>
         <td><select class="input" data-p="${i}.toAccountId" aria-label="เข้าบัญชี">${S.accounts.map(a => opt(a.id, accShort(a), a.id === p.toAccountId)).join('')}</select></td>
         <td style="width:120px"><input class="input num" type="number" data-p="${i}.amount" value="${esc(p.amount)}" aria-label="ยอด"></td><td style="white-space:nowrap">${p.slipId ? `<button class="btn ghost sm" data-act="slip-view" data-v="${esc(p.slipId)}">สลิป</button>` : ''}<button class="btn ghost sm" data-act="payrow-del" data-i="${i}">ลบ</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">ยังไม่มีการชำระ</div>'}
       <div class="toolbar"><span class="muted small">เช็คยอดแล้วโดย</span>${checkedBy(d).map(c => `<span class="chk-by${c.id === ME.id ? ' me' : ''}">${esc(personName(c.id))}<small>${c.at ? esc(thDate(c.at.slice(0, 10))) : ''}</small></span>`).join('') || '<span class="muted small">ยังไม่มีใครเช็ค</span>'}${legacyChecks(d).length ? `<span class="muted small">· ชีตเดิม: ${legacyChecks(d).map(k => k === 'admin' ? 'Admin' : esc(tName(k).replace(/^Kru\s*/i, ''))).join(', ')}</span>` : ''}
@@ -2218,7 +2241,8 @@ function paymentModal(invId) {
   <div class="modal-b"><div class="grid2">
     <label class="f">วันที่โอน<input class="input" type="date" id="pm-date" value="${todayISO()}"></label>
     <label class="f">เวลา<input class="input" id="pm-time" placeholder="14:30"></label>
-    <label class="f">โอนจากธนาคาร<select class="input" id="pm-from"><option value="">–</option>${BANKS.map(b => opt(b, b)).join('')}</select></label>
+    <label class="f">โอนจากธนาคาร<select class="input" id="pm-from">${bankOpts('')}</select></label>
+    <label class="f">โอนจากบัญชี<input class="input" id="pm-acct" placeholder="ชื่อ / เลขบัญชีผู้โอน" autocomplete="off"></label>
     <label class="f">เข้าบัญชี<select class="input" id="pm-to">${S.accounts.map(a => opt(a.id, accLabel(a), a.id === inv.payToAccountId)).join('')}</select></label>
     <label class="f">ยอดที่ได้รับ<input class="input num" type="number" id="pm-amt" value="${esc(rest)}"></label>
     <label class="f">หมายเหตุ<input class="input" id="pm-note"></label></div>
@@ -2227,7 +2251,7 @@ function paymentModal(invId) {
   $('#pm-save').onclick = async () => {
     const amt = +$('#pm-amt').value; if (!amt) return toast('ใส่ยอดที่ได้รับ');
     const d = JSON.parse(JSON.stringify(inv));
-    d.payments = (d.payments || []).concat([{ date: $('#pm-date').value || null, time: $('#pm-time').value.trim() || null, fromBank: $('#pm-from').value, toAccountId: $('#pm-to').value, amount: amt, note: $('#pm-note').value.trim() }]);
+    d.payments = (d.payments || []).concat([{ date: $('#pm-date').value || null, time: $('#pm-time').value.trim() || null, fromBank: $('#pm-from').value, fromAccount: $('#pm-acct').value.trim() || undefined, toAccountId: $('#pm-to').value, amount: amt, note: $('#pm-note').value.trim() }]);
     if ($('#pm-chk')?.checked && ME.id && !checkedBy(d).some(c => c.id === ME.id)) d.checkedBy = checkedBy(d).concat([{ id: ME.id, at: new Date().toISOString() }]);
     if (!d.receiptNo) d.receiptNo = nextNo(S.settings.receiptPrefix || 'RC', d.month, S.invoices.map(i => i.receiptNo));
     if (d.status === 'draft') d.status = 'sent';
@@ -2929,7 +2953,7 @@ function receiptDoc(inv) {
     ${(inv.sections || []).map((sec, si) => `<div class="d-sec">${secHead(inv, sec, si)}${actualHTML(inv, sec, si)}${planHTML(inv, sec, si)}</div>`).join('')}
     <div class="d-sum"><div></div>${totalsHTML(inv, true)}</div>
     <table class="d-t sm"><thead><tr><th>Payment received</th><th>From</th><th>To account</th><th class="n">Amount</th></tr></thead><tbody>
-      ${pays.map(p => { const a = accountById(p.toAccountId); return `<tr><td>${p.date ? esc(enDate(p.date)) : 'Received'}${p.time ? ' ' + esc(p.time) : ''}</td><td>${esc(BANK_LABEL[p.fromBank] || p.fromBank || '')}</td><td>${a ? esc(`${BANK_LABEL[a.bank] || a.bank} ${a.accountNo}`) : ''}</td><td class="n">${en(p.amount)}</td></tr>`; }).join('')}
+      ${pays.map(p => { const a = accountById(p.toAccountId); return `<tr><td>${p.date ? esc(enDate(p.date)) : 'Received'}${p.time ? ' ' + esc(p.time) : ''}</td><td>${esc(payFrom(p))}</td><td>${a ? esc(`${BANK_LABEL[a.bank] || a.bank} ${a.accountNo}`) : ''}</td><td class="n">${en(p.amount)}</td></tr>`; }).join('')}
     </tbody></table>
     <div class="d-sum"><div class="d-words">${esc(enWords(paid))}</div><div class="d-totals"><span class="gt">Amount received</span><span class="gt">฿${en(paid)}</span>${total - paid > 0.5 ? `<span>Balance due</span><span>${en(total - paid)}</span>` : ''}</div></div>
     <div class="d-sign"><div><div class="sig">${esc(RECEIPT_SIGNER)}</div><div class="ln">Received by</div></div><div><div class="sig-d">${signed_ ? esc(enDate(signed_)) : ''}</div><div class="ln">Date</div></div></div>
@@ -3026,7 +3050,7 @@ async function exportXlsx(month) {
   add('บิล', invs.map(i => { const s = studentById(i.studentId) || {}; const row = { 'เลขที่บิล': i.number, 'ใบเสร็จ': i.receiptNo || '', 'นักเรียน': s.name, 'ชั้นปี': s.year, 'ครอบครัว': s.family || '' };
     tIds.forEach(t => { const secs = (i.sections || []).filter(x => x.teacherId === t); row[`${tName(t)} ชม.`] = sum(secs, x => x.plannedHours) || ''; row[`${tName(t)} บาท`] = r2(sum(secs, secSub)) || ''; });
     return { ...row, 'ยอดยกมา (−เครดิต/+ค้าง)': r2(-invCarry(i)), 'ปรับยอด': r2(invExtras(i)), 'ยอดชำระ': invTotal(i), 'รับแล้ว': invPaid(i), 'เช็คโดย': checkedBy(i).map(c => personName(c.id)).join(', '), ...Object.fromEntries(reviewers().map(r => [`ตรวจ ${r.name}`, reviewOf(i, r.k) ? '✓' : ''])), 'พร้อมส่ง': readyMark(i) ? '✓' : '', 'สถานะ': STATE_TH[payState(i)], 'ตรวจครบ': verified(i) ? 'ครบ' : '' }; }));
-  add('รับเงิน', invs.flatMap(i => (i.payments || []).map(p => ({ 'วันที่โอน': p.date || '', 'เวลา': p.time || '', 'นักเรียน': studentById(i.studentId)?.name, 'บิล': i.number, 'ใบเสร็จ': i.receiptNo || '', 'โอนจาก': p.fromBank || '', 'เข้าบัญชี': accLabel(accountById(p.toAccountId)), 'ยอด': +p.amount || 0 }))));
+  add('รับเงิน', invs.flatMap(i => (i.payments || []).map(p => ({ 'วันที่โอน': p.date || '', 'เวลา': p.time || '', 'นักเรียน': studentById(i.studentId)?.name, 'บิล': i.number, 'ใบเสร็จ': i.receiptNo || '', 'โอนจาก': p.fromBank || '', 'บัญชีผู้โอน': p.fromAccount || '', 'เข้าบัญชี': accLabel(accountById(p.toAccountId)), 'ยอด': +p.amount || 0 }))));
   add('เครดิตรายวิชา', invs.flatMap(i => (i.sections || []).map(sec => { const L = ledgerRow(sec.courseId, m) || {}; return { 'นักเรียน': studentById(i.studentId)?.name, 'วิชา': sec.subject, 'ครู': tName(sec.teacherId), 'ชม.ที่จอง': sec.plannedHours, 'ชม.ที่คิดเงิน': chargedHours(sec), 'ยกมา': r2((L.opening || 0) + (L.adj || 0)), 'จ่ายเดือนนี้': r2(L.paid), 'คิดเงิน': r2(L.charged), 'ยกไป': r2(L.closing) }; })));
   add('คลาส', invs.flatMap(i => (i.sections || []).flatMap(sec => (sec.classes || []).map(c => ({ 'วันที่': c.date, 'เวลา': c.start ? `${c.start}-${c.end}` : '', 'นักเรียน': studentById(i.studentId)?.name, 'วิชา': sec.subject, 'ครู': tName(sec.teacherId), 'ชม.': c.hours, 'สถานะ': CLASS_STATUS[c.status]?.th, 'อยู่ในแผน': c.planned ? 'ใช่' : 'เพิ่ม', 'หมายเหตุ': c.note || '' })))));
   const buf = X.write(wb, { type: 'array', bookType: 'xlsx' });
@@ -3336,7 +3360,7 @@ async function saveSlip(targets, accId, note) {
   try {
     for (const { inv, amount } of targets) {
       const x = JSON.parse(JSON.stringify(inv)), newRc = !x.receiptNo;
-      x.payments = (x.payments || []).concat([{ date: d.date || null, time: d.time || null, fromBank: d.fromBank || '', toAccountId: accId || x.payToAccountId || S.settings.defaultAccountId || '', amount: r2(amount), note: note + (targets.length > 1 ? ' · โอนรวมกับพี่น้อง' : ''), slipId, slipKey: SLIP.key, ref: d.reference || '', by: ME.id || null }]);
+      x.payments = (x.payments || []).concat([{ date: d.date || null, time: d.time || null, fromBank: d.fromBank || '', fromAccount: d.fromName || undefined, toAccountId: accId || x.payToAccountId || S.settings.defaultAccountId || '', amount: r2(amount), note: note + (targets.length > 1 ? ' · โอนรวมกับพี่น้อง' : ''), slipId, slipKey: SLIP.key, ref: d.reference || '', by: ME.id || null }]);
       if (newRc) { x.receiptNo = nextNo(S.settings.receiptPrefix || 'RC', x.month, used); used.push(x.receiptNo); }
       if (x.status === 'draft') x.status = 'sent';
       await saveWithRetry('invoices', inv.id, clean(x));
@@ -3397,7 +3421,7 @@ function renderSlip() {
     <a class="slip-img" href="${esc(SLIP.url)}" target="_blank" rel="noopener"><img src="${esc(SLIP.url)}" alt="สลิปที่อัปโหลด"></a>
     <div class="slip-side">${box}
       ${SLIP.data ? `<div class="grid2">${field('slip-amt', 'ยอดโอน (บาท)', d.amount || '', 'number', 'step="0.01" min="0"')}${field('slip-date', 'วันที่โอน', d.date, 'date')}${field('slip-time', 'เวลา', d.time, 'text', 'placeholder="14:30"')}
-        <label class="f">โอนจาก<select class="input" id="slip-from" ${ro ? 'disabled' : ''}><option value="">–</option>${uniq(BANKS.concat(d.fromBank ? [d.fromBank] : [])).map(b => opt(b, b, b === d.fromBank)).join('')}</select></label>
+        <label class="f">โอนจาก<select class="input" id="slip-from" ${ro ? 'disabled' : ''}>${bankOpts(d.fromBank)}</select></label>
         <label class="f">เข้าบัญชี<select class="input" id="slip-to" ${ro ? 'disabled' : ''}>${S.accounts.map(a => opt(a.id, accShort(a), a.id === (SLIP.acc || (v && v.acc.id) || inv.payToAccountId))).join('')}</select></label>
         ${field('slip-ref', 'เลขที่รายการ', d.reference)}</div>
         ${d.fromName || d.toName ? `<div class="muted small">จาก ${esc(d.fromName || '–')} → ${esc(d.toName || '–')} ${esc(d.toAccount || '')}${d.confidence === 'low' ? ' · <span class="warn-t">อ่านยอดได้ไม่ชัด ตรวจตัวเลขอีกครั้ง</span>' : ''}</div>` : ''}` : ''}

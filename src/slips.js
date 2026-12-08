@@ -102,7 +102,7 @@ async function saveSlip(targets, accId, note) {
   try {
     for (const { inv, amount } of targets) {
       const x = JSON.parse(JSON.stringify(inv)), newRc = !x.receiptNo;
-      x.payments = (x.payments || []).concat([{ date: d.date || null, time: d.time || null, fromBank: d.fromBank || '', toAccountId: accId || x.payToAccountId || S.settings.defaultAccountId || '', amount: r2(amount), note: note + (targets.length > 1 ? ' · โอนรวมกับพี่น้อง' : ''), slipId, slipKey: SLIP.key, ref: d.reference || '', by: ME.id || null }]);
+      x.payments = (x.payments || []).concat([{ date: d.date || null, time: d.time || null, fromBank: d.fromBank || '', fromAccount: d.fromName || undefined, toAccountId: accId || x.payToAccountId || S.settings.defaultAccountId || '', amount: r2(amount), note: note + (targets.length > 1 ? ' · โอนรวมกับพี่น้อง' : ''), slipId, slipKey: SLIP.key, ref: d.reference || '', by: ME.id || null }]);
       if (newRc) { x.receiptNo = nextNo(S.settings.receiptPrefix || 'RC', x.month, used); used.push(x.receiptNo); }
       if (x.status === 'draft') x.status = 'sent';
       await saveWithRetry('invoices', inv.id, clean(x));
@@ -163,7 +163,7 @@ function renderSlip() {
     <a class="slip-img" href="${esc(SLIP.url)}" target="_blank" rel="noopener"><img src="${esc(SLIP.url)}" alt="สลิปที่อัปโหลด"></a>
     <div class="slip-side">${box}
       ${SLIP.data ? `<div class="grid2">${field('slip-amt', 'ยอดโอน (บาท)', d.amount || '', 'number', 'step="0.01" min="0"')}${field('slip-date', 'วันที่โอน', d.date, 'date')}${field('slip-time', 'เวลา', d.time, 'text', 'placeholder="14:30"')}
-        <label class="f">โอนจาก<select class="input" id="slip-from" ${ro ? 'disabled' : ''}><option value="">–</option>${uniq(BANKS.concat(d.fromBank ? [d.fromBank] : [])).map(b => opt(b, b, b === d.fromBank)).join('')}</select></label>
+        <label class="f">โอนจาก<select class="input" id="slip-from" ${ro ? 'disabled' : ''}>${bankOpts(d.fromBank)}</select></label>
         <label class="f">เข้าบัญชี<select class="input" id="slip-to" ${ro ? 'disabled' : ''}>${S.accounts.map(a => opt(a.id, accShort(a), a.id === (SLIP.acc || (v && v.acc.id) || inv.payToAccountId))).join('')}</select></label>
         ${field('slip-ref', 'เลขที่รายการ', d.reference)}</div>
         ${d.fromName || d.toName ? `<div class="muted small">จาก ${esc(d.fromName || '–')} → ${esc(d.toName || '–')} ${esc(d.toAccount || '')}${d.confidence === 'low' ? ' · <span class="warn-t">อ่านยอดได้ไม่ชัด ตรวจตัวเลขอีกครั้ง</span>' : ''}</div>` : ''}` : ''}

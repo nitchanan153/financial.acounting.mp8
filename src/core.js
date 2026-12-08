@@ -89,6 +89,11 @@ const S = {
 };
 const BANKS = ['KBANK', 'SCB', 'BBL', 'KTB', 'TTB', 'KRUNGSRI', 'UOB', 'GSB', 'CIMB', 'LH', 'PromptPay', 'Cash', 'Other'];
 const BANK_LABEL = { KBANK: 'K-Bank', SCB: 'SCB', BBL: 'Bangkok Bank', KTB: 'Krungthai', TTB: 'TTB', KRUNGSRI: 'Krungsri', UOB: 'UOB', GSB: 'GSB' };
+// the banks a parent pays from, as the pickers show them (the stored value stays the code)
+const BANK_TH = { KBANK: 'กสิกรไทย (KBank)', SCB: 'ไทยพาณิชย์ (SCB)', BBL: 'กรุงเทพ (BBL)', KTB: 'กรุงไทย (KTB)', TTB: 'ทีทีบี (TTB)', KRUNGSRI: 'กรุงศรี (Krungsri)', UOB: 'ยูโอบี (UOB)', GSB: 'ออมสิน (GSB)', CIMB: 'ซีไอเอ็มบี (CIMB)', LH: 'แลนด์ แอนด์ เฮ้าส์ (LH Bank)', PromptPay: 'พร้อมเพย์', Cash: 'เงินสด', Other: 'อื่นๆ' };
+const bankOpts = cur => `<option value="">– ธนาคาร –</option>${uniq(BANKS.concat(cur ? [cur] : [])).map(b => opt(b, BANK_TH[b] || b, b === cur)).join('')}`;
+// "K-Bank · Somchai 123-4-56789-0": the bank and the account a payment came from
+const payFrom = p => [BANK_LABEL[p.fromBank] || p.fromBank || '', p.fromAccount || ''].filter(Boolean).join(' · ');
 // a class's status, in the order the lists offer them; "other" carries its own words (statusText) and the hours typed
 const CLASS_STATUS = {
   completed: { th: 'Completed', en: 'Completed', charge: true },

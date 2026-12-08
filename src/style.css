@@ -527,3 +527,10 @@ select.tsel{min-width:100px}
 .recv-dt .hm{display:inline-flex;align-items:center;gap:2px}
 .recv-dt .hm select{width:54px;padding-right:2px}
 .recv-dt.todo .hm select{border-color:#e0b35b;background:#fffaf0}
+/* payments page: the bank and account a payment came from */
+.from-pick{display:flex;flex-direction:column;gap:4px;min-width:170px}
+.from-pick .input.sm{height:30px;padding:2px 6px;font-size:13px;width:100%}
+/* payments page: date above time in the check column, to keep the table narrow */
+.recv-cell{flex-direction:column;align-items:flex-start;gap:6px}
+.recv-dt{flex-direction:column;align-items:flex-start;gap:4px}
+.recv-dt input[type=date]{width:140px}

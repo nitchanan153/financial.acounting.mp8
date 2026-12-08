@@ -302,7 +302,7 @@ function invoiceHTML() {
     <div class="sect"><h3><span>การชำระเงิน (ไม่แสดงในบิล) · รับแล้ว <span id="ed-due">${baht(paid)} / ${baht(total)}</span></span><button class="btn ghost sm" data-act="payrow-add">${I.plus}เพิ่มการชำระ</button></h3>
       ${(d.payments || []).length ? `<div class="tbl-wrap"><table class="lines"><thead><tr><th>วันที่โอน</th><th>เวลา</th><th>โอนจาก</th><th>เข้าบัญชี</th><th>ยอด</th><th></th></tr></thead><tbody>${d.payments.map((p, i) => `<tr>
         <td><input class="input" type="date" data-p="${i}.date" value="${esc(p.date || '')}" aria-label="วันที่"></td><td style="width:96px"><input class="input" data-p="${i}.time" value="${esc(p.time || '')}" placeholder="14:30" aria-label="เวลา"></td>
-        <td><select class="input" data-p="${i}.fromBank" aria-label="โอนจาก"><option value="">–</option>${uniq(BANKS.concat(p.fromBank ? [p.fromBank] : [])).map(b => opt(b, b, b === p.fromBank)).join('')}</select></td>
+        <td><select class="input" data-p="${i}.fromBank" aria-label="โอนจากธนาคาร">${bankOpts(p.fromBank)}</select><input class="input" data-p="${i}.fromAccount" value="${esc(p.fromAccount || '')}" placeholder="ชื่อ / เลขบัญชีผู้โอน" aria-label="โอนจากบัญชี" style="margin-top:4px"></td>
         <td><select class="input" data-p="${i}.toAccountId" aria-label="เข้าบัญชี">${S.accounts.map(a => opt(a.id, accShort(a), a.id === p.toAccountId)).join('')}</select></td>
         <td style="width:120px"><input class="input num" type="number" data-p="${i}.amount" value="${esc(p.amount)}" aria-label="ยอด"></td><td style="white-space:nowrap">${p.slipId ? `<button class="btn ghost sm" data-act="slip-view" data-v="${esc(p.slipId)}">สลิป</button>` : ''}<button class="btn ghost sm" data-act="payrow-del" data-i="${i}">ลบ</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">ยังไม่มีการชำระ</div>'}
       <div class="toolbar"><span class="muted small">เช็คยอดแล้วโดย</span>${checkedBy(d).map(c => `<span class="chk-by${c.id === ME.id ? ' me' : ''}">${esc(personName(c.id))}<small>${c.at ? esc(thDate(c.at.slice(0, 10))) : ''}</small></span>`).join('') || '<span class="muted small">ยังไม่มีใครเช็ค</span>'}${legacyChecks(d).length ? `<span class="muted small">· ชีตเดิม: ${legacyChecks(d).map(k => k === 'admin' ? 'Admin' : esc(tName(k).replace(/^Kru\s*/i, ''))).join(', ')}</span>` : ''}
@@ -423,7 +423,8 @@ function paymentModal(invId) {
   <div class="modal-b"><div class="grid2">
     <label class="f">วันที่โอน<input class="input" type="date" id="pm-date" value="${todayISO()}"></label>
     <label class="f">เวลา<input class="input" id="pm-time" placeholder="14:30"></label>
-    <label class="f">โอนจากธนาคาร<select class="input" id="pm-from"><option value="">–</option>${BANKS.map(b => opt(b, b)).join('')}</select></label>
+    <label class="f">โอนจากธนาคาร<select class="input" id="pm-from">${bankOpts('')}</select></label>
+    <label class="f">โอนจากบัญชี<input class="input" id="pm-acct" placeholder="ชื่อ / เลขบัญชีผู้โอน" autocomplete="off"></label>
     <label class="f">เข้าบัญชี<select class="input" id="pm-to">${S.accounts.map(a => opt(a.id, accLabel(a), a.id === inv.payToAccountId)).join('')}</select></label>
     <label class="f">ยอดที่ได้รับ<input class="input num" type="number" id="pm-amt" value="${esc(rest)}"></label>
     <label class="f">หมายเหตุ<input class="input" id="pm-note"></label></div>
@@ -432,7 +433,7 @@ function paymentModal(invId) {
   $('#pm-save').onclick = async () => {
     const amt = +$('#pm-amt').value; if (!amt) return toast('ใส่ยอดที่ได้รับ');
     const d = JSON.parse(JSON.stringify(inv));
-    d.payments = (d.payments || []).concat([{ date: $('#pm-date').value || null, time: $('#pm-time').value.trim() || null, fromBank: $('#pm-from').value, toAccountId: $('#pm-to').value, amount: amt, note: $('#pm-note').value.trim() }]);
+    d.payments = (d.payments || []).concat([{ date: $('#pm-date').value || null, time: $('#pm-time').value.trim() || null, fromBank: $('#pm-from').value, fromAccount: $('#pm-acct').value.trim() || undefined, toAccountId: $('#pm-to').value, amount: amt, note: $('#pm-note').value.trim() }]);
     if ($('#pm-chk')?.checked && ME.id && !checkedBy(d).some(c => c.id === ME.id)) d.checkedBy = checkedBy(d).concat([{ id: ME.id, at: new Date().toISOString() }]);
     if (!d.receiptNo) d.receiptNo = nextNo(S.settings.receiptPrefix || 'RC', d.month, S.invoices.map(i => i.receiptNo));
     if (d.status === 'draft') d.status = 'sent';
