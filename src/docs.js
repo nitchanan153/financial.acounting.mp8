@@ -262,11 +262,9 @@ function invoiceDoc(inv, edit) {
     ${(inv.sections || []).map((sec, si) => `<div class="d-sec">${E ? edSecBar(inv, sec, si) : ''}${secHead(inv, sec, si)}${actualHTML(inv, sec, si)}${planHTML(inv, sec, si)}</div>`).join('')}
     ${E ? edAddSubject(inv) : ''}
     <div class="d-sum">${noteBox}${totalsHTML(inv)}</div>
-    <div class="d-foot">${esc(S.settings.schoolName || 'Morpheus Academy')} · Thank you</div>${MADE_BY}</div>`;
+    <div class="d-foot">${esc(S.settings.schoolName || 'Morpheus Academy')} · Thank you</div></div>`;
   } finally { EDM = false; }
 }
-// the maker's mark in the bottom-right corner of every invoice and receipt (Cavolini, see .d-made)
-const MADE_BY = '<div class="d-made">Created by NWL</div>';
 // the name written as the signature on every receipt (Brush Script MT, see .d-sign .sig)
 const RECEIPT_SIGNER = 'MP';
 /* Receipt: the same subjects as the invoice (last month's classes and this month's booked classes, then the totals),
@@ -284,7 +282,7 @@ function receiptDoc(inv) {
     </tbody></table>
     <div class="d-sum"><div class="d-words">${esc(enWords(paid))}</div><div class="d-totals"><span class="gt">Amount received</span><span class="gt">฿${en(paid)}</span>${total - paid > 0.5 ? `<span>Balance due</span><span>${en(total - paid)}</span>` : ''}</div></div>
     <div class="d-sign"><div><div class="sig">${esc(RECEIPT_SIGNER)}</div><div class="ln">Received by</div></div><div><div class="sig-d">${signed_ ? esc(enDate(signed_)) : ''}</div><div class="ln">Date</div></div></div>
-    <div class="d-foot">${esc(S.settings.schoolName || 'Morpheus Academy')} · Thank you</div>${MADE_BY}</div>`;
+    <div class="d-foot">${esc(S.settings.schoolName || 'Morpheus Academy')} · Thank you</div></div>`;
 }
 const docHTML = () => { const inv = docInv(); return inv ? (DOC.kind === 'receipt' ? receiptDoc(inv) : invoiceDoc(inv)) : ''; };
 function docFileBase() { const inv = docInv(), s = studentById(inv.studentId); return `${DOC.kind === 'receipt' ? (inv.receiptNo || inv.number) : inv.number}-${(s?.name || '').replace(/\s+/g, '')}`; }
@@ -305,7 +303,7 @@ function renderDocModal() {
 function fitPaper() { const w = $('#paper-wrap'), s = $('#paper-scale'); if (!w || !s) return; const p = s.firstElementChild, k = Math.min(1, (w.clientWidth - 32) / 794); s.style.transform = `scale(${k})`; s.style.height = (p.offsetHeight * k) + 'px'; s.style.width = (794 * k) + 'px'; }
 window.addEventListener('resize', () => fitPaper());
 async function capturePaper() {
-  await Promise.all([loadLib('h2c'), ...(document.fonts ? ['300 15px Lexend', '400 15px Lexend', '500 15px Lexend', '600 15px Lexend', '700 15px Lexend', '500 21px "Lexend Giga"', '700 22px "Lexend Giga"', '400 11px "Lexend Giga"', '400 40px "Brush Script MT"', '400 40px Yesteryear', 'italic 400 12px Cavolini', 'italic 400 12px "Comic Neue"'].map(f => document.fonts.load(f).catch(() => null)) : [])]);
+  await Promise.all([loadLib('h2c'), ...(document.fonts ? ['300 15px Lexend', '400 15px Lexend', '500 15px Lexend', '600 15px Lexend', '700 15px Lexend', '500 21px "Lexend Giga"', '700 22px "Lexend Giga"', '400 11px "Lexend Giga"', '400 40px "Brush Script MT"', '400 40px Yesteryear'].map(f => document.fonts.load(f).catch(() => null)) : [])]);
   if (document.fonts) await document.fonts.ready;
   const stage = $('#render-stage'); stage.innerHTML = docHTML(); const paper = stage.firstElementChild;
   const top = paper.getBoundingClientRect().top;

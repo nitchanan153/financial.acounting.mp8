@@ -31,6 +31,7 @@ function shell() {
     </aside>
     <main id="main"></main>
   </div>
+  <div class="made-by" aria-hidden="true">Created by NWL</div>
   <div id="modal-root"></div><div class="tip" id="tip"></div><div id="render-stage" aria-hidden="true"></div>`);
 }
 function staleClasses() {

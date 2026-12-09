@@ -534,7 +534,7 @@ select.tsel{min-width:100px}
 .recv-cell{flex-direction:column;align-items:flex-start;gap:6px}
 .recv-dt{flex-direction:column;align-items:flex-start;gap:4px}
 .recv-dt input[type=date]{width:140px}
-/* invoice and receipt: "Created by NWL" in the bottom-right corner, Cavolini 8.5pt italic light grey
-   (Cavolini comes with Windows / Office; elsewhere Comic Neue, which looks alike) */
-.paper{position:relative}
-.paper .d-made{position:absolute;right:20px;bottom:7px;font-family:Cavolini,"Comic Neue","Comic Sans MS",cursive;font-size:8.5pt;font-style:italic;font-weight:400;color:#999999;line-height:1;letter-spacing:0;pointer-events:none;white-space:nowrap}
+/* the app's maker mark, bottom-right corner of the screen (not on invoices or receipts): Cavolini 8.5pt italic light
+   grey (Cavolini comes with Windows / Office; elsewhere Comic Neue, which looks alike); under dialogs, never clickable */
+.made-by{position:fixed;right:14px;bottom:8px;z-index:30;font-family:Cavolini,"Comic Neue","Comic Sans MS",cursive;font-size:8.5pt;font-style:italic;font-weight:400;color:#999999;line-height:1;pointer-events:none;user-select:none;white-space:nowrap}
+@media print{.made-by{display:none}}
