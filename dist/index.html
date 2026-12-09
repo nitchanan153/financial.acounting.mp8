@@ -878,9 +878,9 @@ const CLASS_STATUS = {
   completed: { th: 'Completed', en: 'Completed', charge: true },
   added: { th: 'Added', en: 'Added', charge: true },
   moved: { th: 'Moved', en: 'Moved', charge: false },
-  cancelled: { th: 'Canceled', en: 'Canceled', charge: false },
-  late_cancel: { th: 'Late Canceled', en: 'Late Canceled', charge: true },
-  tutor_cancel: { th: 'Canceled by Tutor', en: 'Canceled by Tutor', charge: false },
+  cancelled: { th: 'Cancelled', en: 'Cancelled', charge: false },
+  late_cancel: { th: 'Late Cancelled', en: 'Late Cancelled', charge: true },
+  tutor_cancel: { th: 'Cancelled by Tutor', en: 'Cancelled by Tutor', charge: false },
   other: { th: 'Other', en: 'Other', charge: true },
   scheduled: { th: 'Scheduled', en: 'Scheduled', charge: true },
 };
@@ -2721,10 +2721,10 @@ const nowKey = () => { const d = new Date(); return `${isoOf(d)}T${pad(d.getHour
 const classOver = x => !!x.date && `${x.date}T${x.end || x.start || '23:59'}` <= nowKey();
 const byTutor = x => x.status === 'tutor_cancel' || (x.status === 'cancelled' && /tutor/i.test(x.note || ''));
 function classLabel(x) { // HTML-safe
-  if (byTutor(x)) return 'Canceled by Tutor';
+  if (byTutor(x)) return 'Cancelled by Tutor';
   switch (x.status) {
-    case 'late_cancel': return 'Late Canceled';
-    case 'cancelled': return 'Canceled';
+    case 'late_cancel': return 'Late Cancelled';
+    case 'cancelled': return 'Cancelled';
     case 'moved': return 'Moved';
     case 'added': return 'Added';
     case 'other': return esc(x.statusText || 'Other');
@@ -2764,7 +2764,7 @@ const calc = (k, h) => EDM ? `<span data-calc="${k}">${h}</span>` : h;
 const xBtn = (act, i, label = 'ลบแถวนี้') => `<button class="ed-x" data-act="${act}" data-i="${i}" title="${label}" aria-label="${label}">×</button>`;
 const ovNum = (v, f) => hasV(v) ? f(+v) : '';
 // a class's status in the editor: the six the school uses, Scheduled for a class still to come, or words typed in
-const STATUS_PICK = [['completed', 'Completed'], ['cancelled', 'Canceled'], ['late_cancel', 'Late Canceled'], ['added', 'Added'], ['moved', 'Moved'], ['tutor_cancel', 'Canceled by Tutor'], ['scheduled', 'Scheduled'], ['other', 'Other (พิมพ์เอง)']];
+const STATUS_PICK = [['completed', 'Completed'], ['cancelled', 'Cancelled'], ['late_cancel', 'Late Cancelled'], ['added', 'Added'], ['moved', 'Moved'], ['tutor_cancel', 'Cancelled by Tutor'], ['scheduled', 'Scheduled'], ['other', 'Other (พิมพ์เอง)']];
 const statusKey = x => byTutor(x) ? 'tutor_cancel' : x.status === 'scheduled' && classOver(x) ? 'completed' : CLASS_STATUS[x.status] ? x.status : 'completed';
 function statusPick(k, x) {
   const cur = statusKey(x);
@@ -2781,9 +2781,9 @@ function lastMonthStatement(inv, sec) {
     rows.push({ desc: classDesc(x), status: classLabel(x), hrs: on ? -(+x.hours || 0) : null, rate: r, amt: hasV(x.amt) ? -Math.abs(+x.amt) : auto, auto, free: !on, dated: !!x.date, x, ci });
   };
   const addTotals = (u, rate) => { // the month's timetable totals only (summary file, no dates)
-    [['Classes taught', 'Completed', u.taught], ['Late cancellations', 'Late Canceled', u.late], ['Other booked classes', 'Completed', u.pending]]
+    [['Classes taught', 'Completed', u.taught], ['Late cancellations', 'Late Cancelled', u.late], ['Other booked classes', 'Completed', u.pending]]
       .forEach(([d, st, h]) => { if (+h > 0.0001) rows.push({ desc: d, status: st, hrs: -h, rate, amt: -h * rate }); });
-    if (+u.cancelled > 0.0001) rows.push({ desc: `Canceled with notice (${hrWord(u.cancelled)})`, status: 'Canceled', hrs: null, rate, amt: null, free: true });
+    if (+u.cancelled > 0.0001) rows.push({ desc: `Cancelled with notice (${hrWord(u.cancelled)})`, status: 'Cancelled', hrs: null, rate, amt: null, free: true });
   };
   // last month's classes as changed on this bill; the editor also shows them unchanged, so they can be changed
   const own = Array.isArray(sec.prevClasses) && (!sec._prevAuto || (EDM && sec.prevClasses.length)) ? sec.prevClasses : null;
@@ -2791,7 +2791,7 @@ function lastMonthStatement(inv, sec) {
   /* Credits Hr. = the hours booked for last month, used or not; last month's payment = Credits Hr. × unit price (what was
      booked, any earlier credit having been taken off that month's bill); the balance carried into this bill = payment −
      the classes charged. credits(used) gives the booked hours from the classes as the month's data had them, so a class
-     changed on this bill (e.g. to Canceled) moves the balance, not the credits. Credits Hr. and the payment can be typed
+     changed on this bill (e.g. to Cancelled) moves the balance, not the credits. Credits Hr. and the payment can be typed
      over; auto is the balance the bill editor carries into this bill when any of them change there. */
   const done = (month, rate, credits, dated, why) => {
     const used0 = r2(-sum(rows, r => r.hrs || 0)), crAuto = r2(credits(used0));

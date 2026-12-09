@@ -99,9 +99,9 @@ const CLASS_STATUS = {
   completed: { th: 'Completed', en: 'Completed', charge: true },
   added: { th: 'Added', en: 'Added', charge: true },
   moved: { th: 'Moved', en: 'Moved', charge: false },
-  cancelled: { th: 'Canceled', en: 'Canceled', charge: false },
-  late_cancel: { th: 'Late Canceled', en: 'Late Canceled', charge: true },
-  tutor_cancel: { th: 'Canceled by Tutor', en: 'Canceled by Tutor', charge: false },
+  cancelled: { th: 'Cancelled', en: 'Cancelled', charge: false },
+  late_cancel: { th: 'Late Cancelled', en: 'Late Cancelled', charge: true },
+  tutor_cancel: { th: 'Cancelled by Tutor', en: 'Cancelled by Tutor', charge: false },
   other: { th: 'Other', en: 'Other', charge: true },
   scheduled: { th: 'Scheduled', en: 'Scheduled', charge: true },
 };
