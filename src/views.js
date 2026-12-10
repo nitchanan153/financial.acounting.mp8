@@ -120,25 +120,23 @@ function bindTips() {
 /* ================= dashboard ================= */
 function viewDashboard() {
   const months = invMonths(); const sel = pickMonth('month');
-  const inM = S.invoices.filter(i => i.month === sel && i.status !== 'draft');
-  const billed = sum(inM, invTotal), recv = sum(inM, invPaid), hrs = sum(inM, invHours);
+  // the month's bills as the bills page counts them: all of them, drafts too
+  const inM = S.invoices.filter(i => i.month === sel);
+  const billed = sum(inM, invTotal), recv = sum(inM, invPaid), hrs = sum(inM, invHours), tuition = sum(inM, invSub), ex = sum(inM, invExtras);
+  const carried = sum(inM, invCarry), credIn = sum(inM, i => sum(i.sections || [], s => Math.max(0, +s.carry || 0))), owedIn = sum(inM, i => sum(i.sections || [], s => Math.max(0, -(+s.carry || 0))));
   const open = inM.filter(i => ['sent', 'overdue', 'partial'].includes(payState(i)));
   const drafts = S.invoices.filter(i => i.month === sel && i.status === 'draft');
   const unverified = inM.filter(i => (i.payments || []).length && !verified(i));
   const nodate = inM.filter(i => (i.payments || []).some(p => !p.date));
   const stale = staleClasses();
-  const series = uniq(months.concat([sel])).sort().slice(-8).map(ym => { const l = S.invoices.filter(i => i.month === ym && i.status !== 'draft'); return { ym, a: sum(l, invTotal), b: sum(l, invPaid) }; });
-  // teacher income + money location (allocated by section)
-  const byT = {}, mat = {}, accs = [];
-  for (const inv of inM) for (const sec of inv.sections || []) {
-    const sh = secShare(inv, sec);
-    const t = (byT[sec.teacherId] ||= { hours: 0, billed: 0, recv: 0, students: new Set() });
-    t.hours += +sec.plannedHours || 0; t.billed += sh.due; t.recv += sh.paidShare; t.students.add(inv.studentId);
-    const paid = invPaid(inv) || 1;
-    for (const p of inv.payments || []) { const a = p.toAccountId || '_none'; if (!accs.includes(a)) accs.push(a); (mat[a] ||= {}); mat[a][sec.teacherId] = (mat[a][sec.teacherId] || 0) + sh.paidShare * (+p.amount || 0) / paid; }
-  }
-  const tOrder = teachersSorted().map(t => t.id).filter(id => byT[id]);
-  const aOrder = S.accounts.map(a => a.id).filter(id => accs.includes(id)).concat(accs.filter(a => !accountById(a)));
+  const series = uniq(months.concat([sel])).sort().slice(-8).map(ym => { const l = S.invoices.filter(i => i.month === ym); return { ym, a: sum(l, invTotal), b: sum(l, invPaid) }; });
+  // by teacher, and by the account each bill is payable to, in the bills page's money columns
+  const items = inM.flatMap(inv => (inv.sections || []).map(sec => ({ inv, sec })));
+  const tIds = uniq(items.map(x => x.sec.teacherId || '')), tOrder = teachersSorted().map(t => t.id).filter(id => tIds.includes(id)).concat(tIds.filter(id => !teacherById(id)));
+  const accOf = inv => inv.payToAccountId || '_none', aIds = uniq(inM.map(accOf));
+  const aOrder = S.accounts.map(a => a.id).filter(id => aIds.includes(id)).concat(aIds.filter(a => !accountById(a)));
+  // money that landed in another account than the bill's
+  const astray = inM.flatMap(inv => (inv.payments || []).filter(p => p.toAccountId && inv.payToAccountId && p.toAccountId !== inv.payToAccountId));
   // wallet balances
   const bal = S.courses.map(c => ({ c, b: balanceNow(c.id) })).filter(x => Math.abs(x.b) > 0.5);
   const credit = bal.filter(x => x.b > 0), debt = bal.filter(x => x.b < 0);
@@ -147,13 +145,14 @@ function viewDashboard() {
   return `
   <div class="page-head"><div><h1>ภาพรวมรายรับ</h1><p>บิลค่าเรียนเดือน${esc(thMonthLong(sel))} (เก็บล่วงหน้าก่อนเรียน)</p></div>${monthChips('dash-month', sel, uniq(months.concat([nextBillingMonth()])).sort())}</div>
   <div class="kpis">
-    <div class="card kpi hl"><div class="k">ยอดเรียกเก็บ</div><div class="v">${baht(billed)}</div><div class="s">${inM.length} บิล · ${fmt(hrs)} ชม. ที่จอง</div></div>
-    <div class="card kpi"><div class="k">รับชำระแล้ว</div><div class="v">${baht(recv)}</div><div class="s">${pct(recv, billed)}% ของยอดเรียกเก็บ</div></div>
-    <div class="card kpi"><div class="k">ค้างรับ</div><div class="v ${open.length ? 'neg' : ''}">${baht(billed - recv)}</div><div class="s">${open.length} บิลยังไม่ครบ</div></div>
-    <div class="card kpi"><div class="k">เครดิตคงเหลือของนักเรียน</div><div class="v">${baht(sum(credit, x => x.b))}</div><div class="s">${credit.length} วิชา · ค้างจ่าย ${baht(-sum(debt, x => x.b))}</div></div>
+    <div class="card kpi"><div class="k">ค่าเรียน</div><div class="v">${baht(tuition)}</div><div class="s">${inM.length} บิล · ${fmt(hrs)} ชม. ที่จอง</div></div>
+    <div class="card kpi"><div class="k">ยอดยกมา</div><div class="v">${carryFmt(carried - ex)}</div><div class="s">${[credIn > 0.5 ? `เครดิต −${fmt(Math.round(credIn))}` : '', owedIn > 0.5 ? `ค้าง +${fmt(Math.round(owedIn))}` : '', ex ? `ปรับยอด ${signed(Math.round(ex))}` : ''].filter(Boolean).join(' · ') || 'ไม่มียอดยกมา'}</div></div>
+    <div class="card kpi hl"><div class="k">ยอดชำระ</div><div class="v">${baht(billed)}</div><div class="s">${drafts.length ? `ร่าง ${drafts.length} ใบ · ` : ''}ส่งแล้ว ${inM.length - drafts.length} ใบ</div></div>
+    <div class="card kpi"><div class="k">รับแล้ว</div><div class="v">${baht(recv)}</div><div class="s">${pct(recv, billed)}% · ค้างรับ <span class="${billed - recv > 0.5 ? 'neg' : ''}">${baht(billed - recv)}</span></div></div>
   </div>
+  <p class="muted small dash-note">ตัวเลขเดียวกับแถวรวมในหน้าบิลรายเดือน (นับทุกบิลของเดือน รวมบิลร่าง)</p>
   <div class="row c2">
-    <div class="card"><div class="card-h"><h2>เรียกเก็บ vs รับจริง รายเดือน</h2><div class="legend"><span><i style="background:var(--s1)"></i>เรียกเก็บ</span><span><i style="background:var(--s3)"></i>รับแล้ว</span></div></div><div class="card-b">${monthBars(series)}</div></div>
+    <div class="card"><div class="card-h"><h2>ยอดชำระ vs รับแล้ว รายเดือน</h2><div class="legend"><span><i style="background:var(--s1)"></i>ยอดชำระ</span><span><i style="background:var(--s3)"></i>รับแล้ว</span></div></div><div class="card-b">${monthBars(series)}</div></div>
     <div class="card"><div class="card-h"><h2>ต้องติดตาม</h2></div><div class="card-b tbl-wrap"><table class="t"><thead><tr><th>รายการ</th><th class="n">จำนวน</th><th class="n">ยอดเงิน</th></tr></thead><tbody>
       ${follow('บิลยังไม่ชำระ / จ่ายไม่ครบ', open.length, sum(open, i => invTotal(i) - invPaid(i)), 'invoices', 'open')}
       ${follow('บิลร่าง ยังไม่ส่ง', drafts.length, sum(drafts, invTotal), 'invoices', 'draft')}
@@ -162,20 +161,41 @@ function viewDashboard() {
       ${follow('คลาสที่ผ่านไปแล้ว ยังไม่อัปเดตสถานะ', stale.length, null, 'classes', 'todo')}
     </tbody></table></div></div>
   </div>
-  <div class="row c2e">
-    <div class="card"><div class="card-h"><h2>รายรับแยกตามครู</h2><span class="muted small">${esc(thMonthLong(sel))}</span></div><div class="card-b tbl-wrap">
-      ${tOrder.length ? `<table class="t"><thead><tr><th>ครู</th><th class="n">นักเรียน</th><th class="n">ชม.จอง</th><th class="n">เรียกเก็บ</th><th class="n">รับแล้ว</th></tr></thead><tbody>
-      ${tOrder.map(id => `<tr><td class="who"><b>${esc(tName(id))}</b><span>${esc(teacherById(id)?.subject || '')}</span></td><td class="n">${byT[id].students.size}</td><td class="n">${fmt(byT[id].hours)}</td><td class="n">${fmt(byT[id].billed)}</td><td class="n"><b>${fmt(byT[id].recv)}</b></td></tr>`).join('')}
-      </tbody><tfoot><tr><td>รวม</td><td></td><td class="n">${fmt(sum(tOrder, id => byT[id].hours))}</td><td class="n">${fmt(sum(tOrder, id => byT[id].billed))}</td><td class="n">${fmt(sum(tOrder, id => byT[id].recv))}</td></tr></tfoot></table>` : '<div class="empty">ยังไม่มีบิลในเดือนนี้</div>'}</div></div>
-    <div class="card"><div class="card-h"><h2>เงินเข้าบัญชีไหน แยกตามครู</h2><span class="muted small">แทนช่อง Amount in … ในชีตเดิม</span></div><div class="card-b tbl-wrap">
-      ${aOrder.length ? `<table class="t"><thead><tr><th>บัญชี</th>${tOrder.map(t => `<th class="n">${esc(tName(t).replace(/^Kru\s*/, ''))}</th>`).join('')}<th class="n">รวม</th></tr></thead><tbody>
-      ${aOrder.map(a => `<tr><td>${a === '_none' ? '<span class="muted">ไม่ระบุ</span>' : esc(accShort(accountById(a)))}<div class="muted small">${esc(accountById(a)?.accountName || '')}</div></td>${tOrder.map(t => `<td class="n">${mat[a][t] ? fmt(mat[a][t]) : '<span class="muted">–</span>'}</td>`).join('')}<td class="n"><b>${fmt(sum(Object.values(mat[a])))}</b></td></tr>`).join('')}
-      </tbody></table>` : '<div class="empty">ยังไม่มีการรับเงินในเดือนนี้</div>'}</div></div>
-  </div>
+  <div class="card"><div class="card-h"><h2>แยกตามครู</h2><span class="muted small">${esc(thMonthLong(sel))} · คอลัมน์เดียวกับหน้าบิลรายเดือน</span></div><div class="card-b tbl-wrap">
+    ${items.length ? `<table class="t money"><thead>${MONEY_HEAD('ครู')}</thead><tbody>
+    ${tOrder.map(id => moneyRow(`<b>${esc(tName(id) || 'ไม่ระบุครู')}</b>`, moneyAgg(items.filter(x => (x.sec.teacherId || '') === id)))).join('')}
+    ${ex ? moneyExRow(ex) : ''}
+    </tbody><tfoot>${moneyFoot(inM)}</tfoot></table>` : '<div class="empty">ยังไม่มีบิลในเดือนนี้</div>'}</div></div>
+  <div class="card"><div class="card-h"><h2>แยกตามบัญชีรับเงินและครู</h2><span class="muted small">ตามบัญชี Payable to ของแต่ละบิล</span></div><div class="card-b tbl-wrap">
+    ${items.length ? `<table class="t money"><thead>${MONEY_HEAD('บัญชี / ครู')}</thead><tbody>
+    ${aOrder.map(a => { const bills = inM.filter(i => accOf(i) === a), its = items.filter(x => accOf(x.inv) === a), aex = sum(bills, invExtras), acc = accountById(a);
+      return `<tr class="grp acc">${moneyCells(`<b>${a === '_none' ? 'ไม่ระบุบัญชี' : esc(accShort(acc))}</b>${acc?.accountName ? `<span class="muted small"> · ${esc(acc.accountName)}</span>` : ''}<span class="muted small"> · ${bills.length} บิล</span>`, moneyAgg(its), aex, sum(bills, invTotal), sum(bills, invPaid))}</tr>
+        ${uniq(its.map(x => x.sec.teacherId || '')).sort((p, q) => tOrder.indexOf(p) - tOrder.indexOf(q)).map(t => moneyRow(`<span class="sub-in">${esc(tName(t) || 'ไม่ระบุครู')}</span>`, moneyAgg(its.filter(x => (x.sec.teacherId || '') === t)))).join('')}
+        ${aex ? moneyExRow(aex, true) : ''}`; }).join('')}
+    </tbody><tfoot>${moneyFoot(inM)}</tfoot></table>
+    ${astray.length ? `<p class="muted small" style="margin-top:8px">เงิน ${baht(sum(astray, p => +p.amount || 0))} (${astray.length} รายการ) โอนเข้าบัญชีอื่นที่ไม่ใช่บัญชีในบิล · <a href="#payments">ดูหน้ารับเงิน</a></p>` : ''}` : '<div class="empty">ยังไม่มีบิลในเดือนนี้</div>'}</div></div>
   <div class="card"><div class="card-h"><h2>เครดิตและยอดค้างรายวิชา</h2><span class="muted small">ยอดคงเหลือล่าสุด จะถูกหักหรือบวกในบิลเดือนถัดไปอัตโนมัติ</span></div><div class="card-b tbl-wrap">
     ${bal.length ? `<table class="t"><thead><tr><th>นักเรียน</th><th>วิชา</th><th class="n">ชม.</th><th class="n">ยอดคงเหลือ</th></tr></thead><tbody>${bal.sort((a, b) => a.b - b.b).map(x => { const s = studentById(x.c.studentId); return `<tr><td class="who"><b>${esc(stuLabel(s))}</b><span>${esc(s?.year || '')}</span></td><td>${esc(x.c.subject)} · ${esc(tName(x.c.teacherId))}</td><td class="n">${fmt(x.b / (courseRate(x.c) || 1))}</td><td class="n ${x.b < 0 ? 'neg' : ''}"><b>${x.b > 0 ? 'เครดิต ' : 'ค้าง '}${baht(Math.abs(x.b))}</b></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">ไม่มีเครดิตหรือยอดค้าง ทุกวิชาเรียนตามที่จองไว้</div>'}
   </div></div>`;
 }
+
+// the bills page's money columns (subject · hours, tuition, carried, to pay, received), summed for the overview
+const carryFmt = c => Math.abs(c) < 0.5 ? '<span class="muted">–</span>' : `<span class="${c > 0 ? 'good-t' : 'neg'}">${c > 0 ? '−' : '+'}${fmt(Math.round(Math.abs(c)))}</span>`; // c > 0: credit
+const MONEY_HEAD = first => `<tr><th>${first}</th><th>วิชา · ชม.</th><th class="n">ค่าเรียน</th><th class="n">ยอดยกมา</th><th class="n">ยอดชำระ</th><th class="n">รับแล้ว</th></tr>`;
+function moneyAgg(items) { // items: [{ inv, sec }] — one bill subject each
+  const g = { hours: {}, students: new Set(), sub: 0, carry: 0, due: 0, recv: 0 };
+  for (const { inv, sec } of items) {
+    g.hours[sec.subject] = (g.hours[sec.subject] || 0) + (+sec.plannedHours || 0); g.students.add(inv.studentId);
+    g.sub += secSub(sec); g.carry += +sec.carry || 0; g.due += secSub(sec) - (+sec.carry || 0); g.recv += secShare(inv, sec).paidShare;
+  }
+  return g;
+}
+const subjTags = h => Object.entries(h).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<span class="tag">${esc(s)} ${fmt(n)}ชม.</span>`).join('');
+// a heading row (an account) shows its bills' totals, adjustments included; a teacher row shows its subjects' money
+const moneyCells = (who, g, ex = 0, total, paid) => `<td>${who}</td><td>${subjTags(g.hours)}</td><td class="n">${fmt(Math.round(g.sub))}</td><td class="n">${carryFmt(g.carry - ex)}</td><td class="n"><b>${fmt(Math.round(total ?? g.due))}</b></td><td class="n">${fmt(Math.round(paid ?? g.recv))}</td>`;
+const moneyRow = (who, g) => `<tr><td class="who">${who}<span>${g.students.size} นักเรียน</span></td>${moneyCells('', g).replace(/^<td><\/td>/, '')}</tr>`;
+const moneyExRow = (ex, sub) => `<tr><td colspan="3">${sub ? '<span class="sub-in">' : ''}<span class="muted">ปรับยอด (ส่วนลด ฯลฯ)</span>${sub ? '</span>' : ''}</td><td class="n">${carryFmt(-ex)}</td><td class="n">${signed(Math.round(ex))}</td><td></td></tr>`;
+const moneyFoot = bills => `<tr><td>รวม ${bills.length} บิล</td><td>${fmt(sum(bills, invHours))} ชม.</td><td class="n">${fmt(sum(bills, invSub))}</td><td class="n">${carryFmt(sum(bills, i => invCarry(i) - invExtras(i)))}</td><td class="n">${fmt(sum(bills, invTotal))}</td><td class="n">${fmt(sum(bills, invPaid))}</td></tr>`;
 
 /* ================= invoices (monthly bills) ================= */
 // the steps of a month: check the bill, send it, receive the money, send the receipt
@@ -259,7 +279,7 @@ function invTable(month) {
    row; then the bill's adjustments and the total when there is more than one line. Carried: − credit (green), + owed. */
 function invLines(i) {
   const secs = i.sections || [], ex = Math.round(invExtras(i)), many = secs.length > 1;
-  const carryTxt = c => Math.abs(c) < 0.5 ? '<span class="muted">–</span>' : `<span class="${c > 0 ? 'good-t' : 'neg'}">${c > 0 ? '−' : '+'}${fmt(Math.abs(c))}</span>`;
+  const carryTxt = carryFmt;
   const cell = {
     subj: s => `<span class="tag">${esc(s.subject)} ${fmt(s.plannedHours)}ชม.</span>`,
     sub: s => fmt(secSub(s)),

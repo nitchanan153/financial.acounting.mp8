@@ -544,3 +544,9 @@ select.tsel{min-width:100px}
 #main .tbl-wrap{max-height:calc(100vh - 32px);overflow:auto}
 #main .tbl-wrap table.t thead th{position:sticky;top:0;z-index:4;background:var(--surface);border-bottom:0;box-shadow:inset 0 -1px 0 var(--line)}
 @media (max-width:860px){#main .tbl-wrap{max-height:calc(100vh - 96px)}} /* below the top bar on phones */
+/* overview: the bills page's money columns by teacher and by account */
+.dash-note{margin:-8px 2px 0}
+.t.money td .tag{margin:1px 4px 1px 0}
+.t.money tr.grp.acc td{font-weight:500}
+.t.money .sub-in{padding-left:18px;display:inline-block}
+.t.money td.who .sub-in + span{padding-left:18px}
