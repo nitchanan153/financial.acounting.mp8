@@ -550,3 +550,12 @@ select.tsel{min-width:100px}
 .t.money tr.grp.acc td{font-weight:500}
 .t.money .sub-in{padding-left:18px;display:inline-block}
 .t.money td.who .sub-in + span{padding-left:18px}
+/* The student column stays on screen when a wide table (bills, payments) scrolls sideways: it sticks to the left
+   edge of the table's box (the columns before it slide under it). Sticky cells need a solid background, so each row
+   state's tint is laid over the card colour; a line on the right marks the edge. */
+#main .tbl-wrap .t th.stu,#main .tbl-wrap .t td.stu{position:sticky;left:0;z-index:2;background:var(--surface);box-shadow:inset -1px 0 0 var(--line)}
+#main .tbl-wrap .t thead th.stu{z-index:5;box-shadow:inset -1px 0 0 var(--line),inset 0 -1px 0 var(--line)}
+#main .t tbody tr:hover td.stu{background:linear-gradient(color-mix(in srgb,var(--surface-2) 55%,transparent),color-mix(in srgb,var(--surface-2) 55%,transparent)),var(--surface)}
+#main .t tr.picked td.stu{background:linear-gradient(color-mix(in srgb,var(--accent) 6%,transparent),color-mix(in srgb,var(--accent) 6%,transparent)),var(--surface)}
+#main .t tr.row-warn td.stu{background:linear-gradient(color-mix(in srgb,var(--warn-soft) 70%,transparent),color-mix(in srgb,var(--warn-soft) 70%,transparent)),var(--surface)}
+.t tr.grp .grp-l{position:sticky;left:12px;display:inline-block}
