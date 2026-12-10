@@ -548,6 +548,12 @@ select.tsel{min-width:100px}
    grey (Cavolini comes with Windows / Office; elsewhere Comic Neue, which looks alike); under dialogs, never clickable */
 .made-by{position:fixed;right:14px;bottom:8px;z-index:30;font-family:Cavolini,"Comic Neue","Comic Sans MS",cursive;font-size:8.5pt;font-style:italic;font-weight:400;color:#999999;line-height:1;pointer-events:none;user-select:none;white-space:nowrap}
 @media print{.made-by{display:none}}
+/* Main tables keep their header row on screen while scrolling down. A table that also scrolls sideways can only hold
+   a header within its own box, so each main table scrolls inside a box as tall as the screen; the header row sticks
+   to the top of that box (a box-shadow draws its bottom line, which a collapsed border would not keep). */
+#main .tbl-wrap{max-height:calc(100vh - 32px);overflow:auto}
+#main .tbl-wrap table.t thead th{position:sticky;top:0;z-index:4;background:var(--surface);border-bottom:0;box-shadow:inset 0 -1px 0 var(--line)}
+@media (max-width:860px){#main .tbl-wrap{max-height:calc(100vh - 96px)}} /* below the top bar on phones */
 
 </style>
 </head>
