@@ -17,12 +17,13 @@ const plSpan = (a, b) => { const m = s => +s.slice(0, 2) * 60 + +s.slice(3, 5); 
 function plClassList(timesText, datesText, month, booked) {
   const [Y, M] = month.split('-').map(Number), out = [];
   const yearFor = mo => [Y - 1, Y, Y + 1].sort((a, b) => Math.abs(a * 12 + mo - Y * 12 - M) - Math.abs(b * 12 + mo - Y * 12 - M))[0];
-  const re = /(\d{1,2})\s*([A-Za-z]{3,9})\.?,?\s*(\d{4})?[,\s]+(\d{1,2})[:.](\d{2})\s*(?:[-–—]|to)\s*(\d{1,2})[:.](\d{2})/g;
+  // a class may carry what happened to it: "Sat 2 Jan 11:00–13:00 (cancelled in time)"
+  const re = /(\d{1,2})\s*([A-Za-z]{3,9})\.?,?\s*(\d{4})?[,\s]+(\d{1,2})[:.](\d{2})\s*(?:[-–—]|to)\s*(\d{1,2})[:.](\d{2})(?:\s*\(([^)]*)\))?/g;
   let m;
   while ((m = re.exec(String(timesText || '')))) {
     const mo = PL_MON[m[2].slice(0, 3).toLowerCase()]; if (!mo) continue;
-    const start = `${pad(m[4])}:${m[5]}`, end = `${pad(m[6])}:${m[7]}`;
-    out.push({ date: `${m[3] || yearFor(mo)}-${pad(mo)}-${pad(m[1])}`, start, end, hours: plSpan(start, end), status: 'scheduled', note: '' });
+    const start = `${pad(m[4])}:${m[5]}`, end = `${pad(m[6])}:${m[7]}`, tag = (m[8] || '').trim(), st = tag ? plTagStatus(tag) : null;
+    out.push({ date: `${m[3] || yearFor(mo)}-${pad(mo)}-${pad(m[1])}`, start, end, hours: plSpan(start, end), status: st || 'scheduled', note: tag && !st ? tag : '' });
   }
   if (!out.length && String(datesText || '').trim()) {
     const days = [];
@@ -157,6 +158,14 @@ function plTime(v) {
 }
 function plRange(v) { const parts = String(v ?? '').split(/\s*[-–—]\s*|\s+to\s+|\s+ถึง\s+/i); if (parts.length < 2) return null; const a = plTime(parts[0]), b = plTime(parts[1]); return a && b ? { start: a, end: b } : null; }
 const plMins = t => { const m = String(t).match(/^(\d{2}):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : null; };
+// the words in brackets after a class's time in the summary file: (cancelled in time), (late cancellation),
+// (cancelled by tutor), (moved …), (added), (completed) …; unknown words stay as the class's note
+function plTagStatus(tag) {
+  const s = String(tag).toLowerCase();
+  if (/cancel|ยกเลิก/.test(s) && /tutor|teacher|ครู/.test(s)) return 'tutor_cancel';
+  if (/\bmoved?\b|reschedul|เลื่อน/.test(s)) return 'moved';
+  return plStatus(s);
+}
 // Status words from the timetable; a number counts hours used (-1 = one hour used = Completed, 0 = cancelled with notice)
 function plStatus(v, date) {
   const s = String(v ?? '').trim().toLowerCase();

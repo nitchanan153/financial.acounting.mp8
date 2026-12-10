@@ -55,7 +55,7 @@ async function blRun() {
     const d = { ...st }; delete d.id; d.year = y; jobs.push(['students', sid, clean(d)]);
     ch.courses.forEach(c => { jobs.push(['courses', c.id, c.data]); courseNow[c.id] = { id: c.id, ...c.data }; });
   }
-  const bills = {};
+  const bills = {}, usageDocs = {};
   for (const r of ready) {
     let sid = r.stu;
     if (sid === '__new') {
@@ -92,6 +92,12 @@ async function blRun() {
     const sec = { courseId: cid, subject: course.subject || r.subject, teacherId: course.teacherId, qual: qualName(course), rate, plannedHours: r.booked, carry: Math.round(creditH * rate), creditHours: creditH,
       classes: (r.list || []).map(c => ({ date: c.date, start: c.start, end: c.end, hours: c.hours, status: c.status, note: c.note || '', planned: true })) };
     if (!(r.list || []).length && (r.timeText || r.dateText)) sec.classText = r.timeText || r.dateText; // the file's words when they could not be read as dates
+    /* The month's classes as the file has them, kept as that month's timetable (usage), which next month's bills read for
+       "Actual Classes Conducted". Uploading the same month's file again at the month's end brings the classes' final
+       statuses there; bills already sent are left as they are. Other courses already kept for the month stay. */
+    const ud = (usageDocs[r.month] ||= (() => { const ex = S.usage.find(u => (u.month || u.id) === r.month); return { month: r.month, file: BL.fileName, importedAt: new Date().toISOString(), rows: ex ? JSON.parse(JSON.stringify(ex.rows || {})) : {} }; })());
+    ud.rows[cid] = { taught: r.taught || 0, late: r.late || 0, cancelled: r.cancelled || 0, pending: r.pending || 0, booked: r.booked, classes: r.classes || (r.list || []).length, from: [`${r.name}${r.year ? ' ' + r.year : ''} · ${r.subject}`],
+      ...((r.list || []).length ? { list: r.list.map(c => ({ date: c.date, start: c.start, end: c.end, hours: c.hours, status: c.status, note: c.note || '' })) } : {}) };
     const b = (bills[sid + '|' + r.month] ||= { sid, month: r.month, secs: [], fileAmount: 0, name: r.name });
     b.secs.push(sec); b.fileAmount = r2(b.fileAmount + (r.amount !== null && r.amount !== undefined ? r.amount : sec.plannedHours * rate - sec.carry));
   }
@@ -99,6 +105,7 @@ async function blRun() {
   Object.values(newStu).forEach(x => jobs.push(['students', x.id, x.data]));
   Object.entries(newCrs).forEach(([id, c]) => jobs.push(['courses', id, c]));
   Object.entries(priced).forEach(([id, c]) => jobs.push(['courses', id, clean(c)]));
+  Object.values(usageDocs).forEach(d => jobs.push(['usage', d.month, clean(d)]));
   const subjSet = settingsWithSubjects(Object.values(newCrs).map(c => c.subject));
   if (subjSet) jobs.push(['settings', 'main', subjSet]);
   jobs.push(['settings', 'plannerMap', map]);
@@ -127,7 +134,8 @@ async function blRun() {
   BL.saveError = ''; ready.forEach(r => { r.billed = true; });
   BL.result = { made, replaced, kept, off, years: yearNotes, total: billTotal, fileTotal, newStu: Object.values(newStu).map(x => `${x.data.name} ${yearEn(x.data.year)}`),
     newCrs: Object.entries(newCrs).map(([, c]) => `${(studentById(c.studentId) || Object.values(newStu).find(x => x.id === c.studentId)?.data || {}).name || ''} · ${c.subject} · ${tName(c.teacherId)}`),
-    priced: Object.keys(priced).length + Object.values(newCrs).filter(c => c.fileRate).length, newTch: Object.values(newTch).map(x => x.data.name), skipped: BL.rows.filter(r => !(r.booked > 0)).length };
+    priced: Object.keys(priced).length + Object.values(newCrs).filter(c => c.fileRate).length, newTch: Object.values(newTch).map(x => x.data.name), skipped: BL.rows.filter(r => !(r.booked > 0)).length,
+    usage: Object.values(usageDocs).map(d => `${thMonthLong(d.month)} ${ready.filter(r => r.month === d.month).length} วิชา`) };
   BL.state = 'done';
   toast(`สร้างบิล ${made.length} ใบ${replaced.length ? ` · แทนที่ร่างเดิม ${replaced.length} ใบ` : ''}${kept.length ? ` · ไม่แก้บิลที่ส่งแล้ว ${kept.length} ใบ` : ''}`, 5000);
   render();
@@ -169,6 +177,7 @@ function blHTML() {
       <dt>ยอดรวม</dt><dd><b>${esc(baht(R.total))}</b> ${R.off.length ? `<span class="warn-t">ต่างจากไฟล์ ${R.off.length} ใบ</span>` : '<span class="good-t">ตรงกับไฟล์</span>'}</dd>
       <dt>คิดจาก</dt><dd class="muted small">ชม.ที่จอง × ราคาต่อชม.ในไฟล์ − เครดิตจากเดือนก่อน (ชม.ในไฟล์) · ไม่ดูว่าเรียนแล้วหรือยัง</dd>
       ${R.priced ? `<dt>ราคาวิชา</dt><dd>อัปเดตตามไฟล์ ${R.priced} วิชา</dd>` : ''}
+      ${(R.usage || []).length ? `<dt>คลาสของเดือน</dt><dd>เก็บวันเรียนและสถานะ ${esc(R.usage.join(' · '))} ไว้แสดงในบิลเดือนถัดไป <span class="muted small">(อัปโหลดไฟล์เดือนเดิมอีกครั้งตอนสิ้นเดือน เพื่ออัปเดตสถานะคลาสจริง)</span></dd>` : ''}
       ${R.newStu.length ? `<dt>นักเรียนใหม่</dt><dd>${esc(R.newStu.join(', '))}</dd>` : ''}
       ${R.newCrs.length ? `<dt>วิชาใหม่</dt><dd>${esc(R.newCrs.join(', '))}</dd>` : ''}
       ${R.years.length ? `<dt>ชั้นปีตามไฟล์</dt><dd>${esc(R.years.join(' · '))}</dd>` : ''}</dl>

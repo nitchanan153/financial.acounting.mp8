@@ -295,11 +295,15 @@ const secLabel = sec => `${sec.subject} · ${tName(sec.teacherId)}`;
 const plannedClassHours = sec => sum((sec.classes || []).filter(c => c.planned), c => c.hours);
 const hasV = v => v !== undefined && v !== null && v !== '';
 const charges = c => (CLASS_STATUS[c.status] || CLASS_STATUS.completed).charge;
+/* A month's bill charges every class booked for that month, whatever later happens to it (as the timetable's Hours
+   booked does): a class cancelled in time is paid for now and comes back as next month's credit. Only a class moved
+   to another day is not counted, the new day being booked in its place. */
+const bookedClass = c => c.status !== 'moved';
 // the booked hours that carry a date on the bill (its Planned Classes rows)
-const bookedRowHours = sec => r2(sum((sec.classes || []).filter(charges), c => +c.hours || 0));
+const bookedRowHours = sec => r2(sum((sec.classes || []).filter(bookedClass), c => +c.hours || 0));
 // booked hours × price, with any row whose unit price or total price was typed on the bill
 const secSub = sec => r2((+sec.plannedHours || 0) * (+sec.rate || 0) + sum((sec.classes || []).filter(c => hasV(c.rate) || hasV(c.amt)), c => {
-  const on = charges(c), r = hasV(c.rate) ? +c.rate : +sec.rate || 0, base = on ? (+c.hours || 0) * (+sec.rate || 0) : 0;
+  const on = bookedClass(c), r = hasV(c.rate) ? +c.rate : +sec.rate || 0, base = on ? (+c.hours || 0) * (+sec.rate || 0) : 0;
   return (hasV(c.amt) ? Math.abs(+c.amt) : on ? (+c.hours || 0) * r : 0) - base;
 }));
 const chargedHours = sec => {

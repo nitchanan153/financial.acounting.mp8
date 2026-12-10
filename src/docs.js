@@ -38,7 +38,8 @@ const hrWord = h => { const a = Math.abs(r2(+h || 0)); return `${hr1(h)} ${a > 0
    adjustment, and the total. */
 const nowKey = () => { const d = new Date(); return `${isoOf(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 // a class whose time is over counts as completed unless the timetable file recorded a cancellation
-const classOver = x => !!x.date && `${x.date}T${x.end || x.start || '23:59'}` <= nowKey();
+// (a class ending after midnight, 23:30–00:30, counts as over at the end of its day)
+const classOver = x => !!x.date && `${x.date}T${x.end ? (!x.start || x.end > x.start ? x.end : '23:59') : x.start || '23:59'}` <= nowKey();
 const byTutor = x => x.status === 'tutor_cancel' || (x.status === 'cancelled' && /tutor/i.test(x.note || ''));
 function classLabel(x) { // HTML-safe
   if (byTutor(x)) return 'Cancelled by Tutor';
@@ -175,9 +176,9 @@ function actualHTML(inv, sec, si) {
 function planRows(inv, sec) {
   const own = (sec.classes || []).length || sec.noDates;
   const list = own ? (sec.classes || []).map((x, ci) => ({ x, ci })) : (sec.courseId ? usageOf(sec.courseId, inv.month)?.list || [] : []).map(x => ({ x }));
-  return list.sort((a, b) => byTime(a.x, b.x)).map(p => {
-    const x = p.x, on = chargedClass(x), r = hasV(x.rate) ? +x.rate : +sec.rate || 0, auto = on ? (+x.hours || 0) * r : null;
-    return { ...p, on, r, auto, amt: hasV(x.amt) ? Math.abs(+x.amt) : auto, hrs: on ? +x.hours || 0 : null };
+  return list.sort((a, b) => byTime(a.x, b.x)).map(p => { // every booked class is charged (bookedClass); odd: what happened to it is shown
+    const x = p.x, on = bookedClass(x), r = hasV(x.rate) ? +x.rate : +sec.rate || 0, auto = on ? (+x.hours || 0) * r : null;
+    return { ...p, on, odd: !['scheduled', 'completed'].includes(x.status || 'scheduled'), r, auto, amt: hasV(x.amt) ? Math.abs(+x.amt) : auto, hrs: on ? +x.hours || 0 : null };
   });
 }
 function planHTML(inv, sec, si) {
@@ -185,9 +186,9 @@ function planHTML(inv, sec, si) {
   const rest = r2((+sec.plannedHours || 0) - sum(rows, p => p.hrs || 0));
   const label = sec.planLabel || (sec.classText && !rows.length ? `Booked hours (${sec.classText})` : 'Booked hours (schedule to be confirmed)');
   const line = p => {
-    if (!E || p.ci === undefined) return `<tr${p.on ? '' : ' class="free"'}><td>${classDesc(p.x)}${p.on ? '' : ` · ${classLabel(p.x)}`}</td><td class="n">${p.hrs === null ? '—' : hn(p.hrs)}</td><td class="n">${en(p.r)}</td><td class="n">${p.amt === null ? '—' : bt(p.amt)}</td></tr>`;
+    if (!E || p.ci === undefined) return `<tr${p.on ? '' : ' class="free"'}><td>${classDesc(p.x)}${p.odd ? ` · ${classLabel(p.x)}` : ''}</td><td class="n">${p.hrs === null ? '—' : hn(p.hrs)}</td><td class="n">${en(p.r)}</td><td class="n">${p.amt === null ? '—' : bt(p.amt)}</td></tr>`;
     const x = p.x, rk = `c.${si}.${p.ci}`;
-    return `<tr${p.on ? '' : ' class="free"'}><td>${descIn(rk, x, '18 Dec (13:00-14:00)', p.on ? '' : `<span class="ed-tag">${classLabel(x)}</span>`)}</td>
+    return `<tr${p.on ? '' : ' class="free"'}><td>${descIn(rk, x, '18 Dec (13:00-14:00)', p.odd ? `<span class="ed-tag">${classLabel(x)}</span>` : '')}</td>
       <td class="n">${ein(rk + '.hours', hn(+x.hours || 0), { n: 1, label: 'Hr.' })}</td>
       <td class="n">${ein(rk + '.rate', ovNum(x.rate, en), { n: 1, ov: 1, ph: en(rate), label: 'Unit price' })}</td>
       <td class="n x-cell">${ein(rk + '.amt', ovNum(x.amt, v => bt(Math.abs(v))), { n: 1, ov: 1, ph: p.auto === null ? '—' : bt(p.auto), label: 'Total price' })}${xBtn('cls-del', `${si}.${p.ci}`)}</td></tr>`;
