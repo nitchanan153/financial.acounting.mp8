@@ -559,3 +559,10 @@ select.tsel{min-width:100px}
 #main .t tr.picked td.stu{background:linear-gradient(color-mix(in srgb,var(--accent) 6%,transparent),color-mix(in srgb,var(--accent) 6%,transparent)),var(--surface)}
 #main .t tr.row-warn td.stu{background:linear-gradient(color-mix(in srgb,var(--warn-soft) 70%,transparent),color-mix(in srgb,var(--warn-soft) 70%,transparent)),var(--surface)}
 .t tr.grp .grp-l{position:sticky;left:12px;display:inline-block}
+/* Scrolling stays where it is meant to: a sideways swipe at a table's edge does not bounce or turn into the browser's
+   back gesture (which would open the previous page of the app), the wheel's hand-off between page and table is done
+   in core.js (so a table's own end does not bounce either), and a dialog that reaches its end does not scroll the
+   page behind it. Touch screens keep their own vertical scrolling. */
+#main .tbl-wrap,.ed-wrap{overscroll-behavior-x:none}
+@media (hover:hover) and (pointer:fine){#main .tbl-wrap{overscroll-behavior-y:none}}
+.modal-bg{overscroll-behavior:contain}

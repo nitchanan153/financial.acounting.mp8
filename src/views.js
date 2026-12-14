@@ -39,6 +39,7 @@ function staleClasses() {
   for (const inv of S.invoices) for (const sec of inv.sections || []) for (const c of sec.classes || []) if (c.status === 'scheduled' && c.date < t) out.push({ inv, sec, c });
   return out;
 }
+let lastRoute = ''; // the page drawn last; a redraw of the same page keeps its scroll
 function render() {
   invalidate();
   syncDraftRates();
@@ -55,9 +56,10 @@ function render() {
   $('#stamp').textContent = `${S.students.length} นักเรียน · ${S.courses.length} วิชา`;
   $('#acct').innerHTML = acctHTML();
   const fk = focusKey(document.activeElement), ae = document.activeElement, sel = fk && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
-  $('#main').innerHTML = banners() + (VIEWS[r] || VIEWS.dashboard)();
-  AFTER[r] && AFTER[r]();
-  if (fk) { const el = $(fk); if (el && el !== document.activeElement) { el.focus(); try { if (sel) el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* number inputs have no caret */ } } }
+  const draw = () => { $('#main').innerHTML = banners() + (VIEWS[r] || VIEWS.dashboard)(); AFTER[r] && AFTER[r](); };
+  if (r === lastRoute) keepScroll($('#main'), draw); else draw(); // another page starts at its top
+  lastRoute = r;
+  if (fk) { const el = $(fk); if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); try { if (sel) el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* number inputs have no caret */ } } }
 }
 // a CSS selector that finds the same field again after #main is redrawn
 function focusKey(el) {

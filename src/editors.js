@@ -327,8 +327,9 @@ function pickStudent(v) {
   rerenderInvoice();
 }
 function rerenderInvoice(focusKey) {
-  const m = $('#modal-root .modal'); if (!m) return; const st = m.parentElement.scrollTop; m.innerHTML = invoiceHTML(); m.parentElement.scrollTop = st; bindInvoice(); fitAll(m);
-  const n = focusKey && m.querySelector(`[data-k="${CSS.escape(focusKey)}"]`); if (n) n.focus({ preventScroll: false });
+  const m = $('#modal-root .modal'); if (!m) return; const st = m.parentElement.scrollTop;
+  keepScroll(m, () => { m.innerHTML = invoiceHTML(); bindInvoice(); fitAll(m); }); m.parentElement.scrollTop = st;
+  const n = focusKey && m.querySelector(`[data-k="${CSS.escape(focusKey)}"]`); if (n) n.focus({ preventScroll: true });
 }
 function bindInvoice() {
   const m = $('#modal-root .modal');

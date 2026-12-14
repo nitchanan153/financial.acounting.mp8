@@ -451,4 +451,58 @@ function scheduleRender() { if (!renderQueued) { renderQueued = true; requestAni
 const ROUTES = ['dashboard', 'invoices', 'classes', 'payments', 'master'];
 const route = () => { const h = location.hash.replace('#', ''); return ROUTES.includes(h) ? h : 'dashboard'; };
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+
+/* Redraws keep where the person was. Drawing a page again builds new table boxes, which would start at the first row
+   and the left edge (and the page could move), so each box that was scrolled gets its place back. Boxes are matched by
+   id, else by their order on the page. */
+const SCROLLERS = '.tbl-wrap,.ed-wrap,.seg';
+function keepScroll(root, draw) {
+  const boxes = () => (root ? [...root.querySelectorAll(SCROLLERS)] : []);
+  const was = boxes().map((el, i) => ({ id: el.id, i, t: el.scrollTop, l: el.scrollLeft })).filter(x => x.t || x.l);
+  const wx = scrollX, wy = scrollY;
+  draw();
+  if (was.length) { const now = boxes(); for (const x of was) { const el = x.id ? now.find(n => n.id === x.id) : now[x.i]; if (el) { el.scrollTop = x.t; el.scrollLeft = x.l; } } }
+  if (scrollX !== wx || scrollY !== wy) window.scrollTo(wx, wy);
+}
+
+/* Wheel and trackpad move the page and its tables as one scroll. A main table scrolls inside its own box (so its header
+   row can stay in view); left alone, the wheel would scroll that box while its lower rows are still below the screen,
+   then stop with a bounce and move the whole page on the next swipe. Instead: going down, the page first brings the
+   whole table on screen, then the table scrolls, then the page goes on; going up runs the same way back. Touch screens
+   keep the browser's own scrolling. */
+const WHEEL_GAP = 12;
+let wheelAnim = null;
+function wheelTopInset() { if (innerWidth > 860) return 0; const bar = $('.side'); return bar && getComputedStyle(bar).position === 'sticky' ? Math.max(0, bar.getBoundingClientRect().bottom) : 0; } // the top bar on narrow screens
+function pageScrollBy(dy, smooth) { // smooth: a mouse wheel's click-sized steps glide instead of jumping
+  const max = document.scrollingElement.scrollHeight - innerHeight;
+  if (!smooth) { if (wheelAnim) { cancelAnimationFrame(wheelAnim.f); wheelAnim = null; } window.scrollTo(scrollX, Math.max(0, Math.min(max, scrollY + dy))); return; }
+  const to = Math.max(0, Math.min(max, (wheelAnim ? wheelAnim.to : scrollY) + dy));
+  if (wheelAnim) cancelAnimationFrame(wheelAnim.f);
+  const a = wheelAnim = { from: scrollY, to, t0: performance.now() };
+  const step = now => { const k = Math.min(1, (now - a.t0) / 140), e = 1 - Math.pow(1 - k, 3); window.scrollTo(scrollX, a.from + (a.to - a.from) * e); if (k < 1 && wheelAnim === a) a.f = requestAnimationFrame(step); else if (wheelAnim === a) wheelAnim = null; };
+  a.f = requestAnimationFrame(step);
+}
+document.addEventListener('wheel', e => {
+  if (e.defaultPrevented || e.ctrlKey || e.shiftKey) return;
+  const wrap = e.target.closest && e.target.closest('#main .tbl-wrap'); if (!wrap) return;
+  const px = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1, dy = e.deltaY * px, dx = e.deltaX * px;
+  if (!dy || Math.abs(dx) > Math.abs(dy)) return; // sideways swipes stay with the table
+  const pend = wheelAnim ? wheelAnim.to - scrollY : 0; // page distance a glide has still to go
+  const r = wrap.getBoundingClientRect(), top = r.top - pend, bottom = r.bottom - pend;
+  const head = wheelTopInset() + WHEEL_GAP, foot = innerHeight - WHEEL_GAP;
+  const pageRoom = dy > 0 ? document.scrollingElement.scrollHeight - innerHeight - (scrollY + pend) : scrollY + pend;
+  const boxRoom = dy > 0 ? wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop : wrap.scrollTop;
+  // how far the page moves before the table's whole box is on screen (never past the top of the table)
+  const toView = dy > 0 ? Math.min(bottom - foot, top - head) : Math.min(head - top, foot - bottom);
+  let left = Math.abs(dy), page = Math.min(left, Math.max(0, toView), pageRoom); left -= page;
+  const box = Math.min(left, Math.max(0, boxRoom)); left -= box;
+  page += Math.min(left, pageRoom - page);
+  if (!page && box) return; // the table scrolls by itself, as smoothly as the browser does it
+  e.preventDefault(); // at the very end nothing moves, so nothing bounces
+  const sign = dy > 0 ? 1 : -1;
+  if (box) wrap.scrollTop += sign * box;
+  if (dx) wrap.scrollLeft += dx;
+  if (!page) return;
+  pageScrollBy(sign * page, e.deltaMode !== 0 || Math.abs(dy) >= 50);
+}, { passive: false });
 function toast(msg, ms = 3200) { document.querySelectorAll('.toast').forEach(t => t.remove()); const el = document.createElement('div'); el.className = 'toast'; el.textContent = msg; document.body.appendChild(el); setTimeout(() => el.remove(), ms); }
